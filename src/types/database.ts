@@ -15,6 +15,8 @@ export interface Profile {
   phone?: string | null;
   avatar_url?: string | null;
   account_type: AccountType;
+  is_available?: boolean;
+  last_seen_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -105,6 +107,7 @@ export interface MessageRecord {
   sender_id: string;
   text: string;
   is_read: boolean;
+  read_at?: string | null;
   created_at: string;
 }
 
