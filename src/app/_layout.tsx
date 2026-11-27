@@ -1,8 +1,7 @@
-import React from 'react';
-import { DarkTheme, DefaultTheme, ThemeProvider, Stack } from 'expo-router';
+import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
-import { useColorScheme, Platform } from 'react-native';
+import { Platform, useColorScheme } from 'react-native';
 
 import { AnimatedSplashOverlay } from '@/components/animated-icon';
 import { BrandedLoadingScreen } from '@/components/ui/BrandedLoadingScreen';
@@ -10,7 +9,7 @@ import { AuthProvider } from '@/contexts/AuthContext';
 import { useAuth } from '@/hooks/useAuth';
 
 if (Platform.OS !== 'web') {
-  SplashScreen.preventAutoHideAsync().catch(() => {});
+  SplashScreen.preventAutoHideAsync().catch(() => { });
 }
 
 function AppNavigator() {

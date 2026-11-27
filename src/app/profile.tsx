@@ -155,7 +155,10 @@ function FormInput({
 export default function ProfileScreen() {
   const insets = useSafeAreaInsets();
   const {
+    user: authUser,
     profile,
+    profileError,
+    completeProfile,
     isConfigured,
     signIn,
     signUp,
@@ -447,6 +450,50 @@ export default function ProfileScreen() {
   // ═══════════════════════════════════════════════════════════════════════════
   // VIEW 1 — Logged-Out Landing
   // ═══════════════════════════════════════════════════════════════════════════
+  if (authUser && !profile) {
+    return (
+      <KeyboardAvoidingView style={[styles.screen, { paddingTop: insets.top }]}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <ScrollView contentContainerStyle={styles.landingContainer} keyboardShouldPersistTaps="handled">
+          <Text style={styles.landingHeading}>Complete your profile</Text>
+          <Text style={styles.landingDesc}>
+            You are signed in as {authUser.email}. Add your details to finish setting up your account.
+          </Text>
+          {profileError ? <Text style={styles.errorText}>{profileError}</Text> : null}
+          <FormInput icon={User} placeholder="First name" value={registerForm.firstName}
+            onChangeText={(firstName) => setRegisterForm((form) => ({ ...form, firstName }))} />
+          <FormInput icon={User} placeholder="Last name" value={registerForm.lastName}
+            onChangeText={(lastName) => setRegisterForm((form) => ({ ...form, lastName }))} />
+          <FormInput icon={Phone} placeholder="Phone (optional)" value={registerForm.phone} keyboardType="phone-pad"
+            onChangeText={(phone) => setRegisterForm((form) => ({ ...form, phone }))} />
+          {(['Customer', 'Service Provider'] as const).map((accountType) => (
+            <Pressable key={accountType} accessibilityRole="radio"
+              accessibilityState={{ checked: registerForm.accountType === accountType }}
+              style={styles.primaryBtn} disabled={isSubmitting}
+              onPress={() => setRegisterForm((form) => ({ ...form, accountType }))}>
+              <Text style={styles.primaryBtnText}>{registerForm.accountType === accountType ? '✓ ' : ''}{accountType}</Text>
+            </Pressable>
+          ))}
+          <Pressable style={styles.primaryBtn} disabled={isSubmitting} onPress={async () => {
+            if (isSubmitting) return;
+            setIsSubmitting(true);
+            const result = await completeProfile(registerForm);
+            setIsSubmitting(false);
+            if (result.error) Alert.alert('Profile setup failed', result.error);
+          }}>
+            {isSubmitting ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.primaryBtnText}>Save profile</Text>}
+          </Pressable>
+          <Pressable style={styles.primaryBtn} disabled={isSubmitting} onPress={() => void refreshProfile()}>
+            <Text style={styles.primaryBtnText}>Retry loading profile</Text>
+          </Pressable>
+          <Pressable style={styles.primaryBtn} disabled={isSubmitting} onPress={() => void signOut()}>
+            <Text style={styles.primaryBtnText}>Sign out</Text>
+          </Pressable>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    );
+  }
+
   if (currentView === 'landing') {
     return (
       <View style={[styles.screen, { paddingTop: insets.top }]}>

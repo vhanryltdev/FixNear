@@ -1,8 +1,9 @@
-import React, { createContext, useContext, useEffect, useState, ReactNode } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState, ReactNode } from 'react';
 import { Session, User } from '@supabase/supabase-js';
 import * as Linking from 'expo-linking';
 import { supabase, isSupabaseConfigured } from '@/lib/supabase';
 import { Profile, ProviderDetail, AccountType } from '@/types/database';
+import { registrationMetadata } from '@/lib/auth-validation';
 
 export interface SignUpParams {
   firstName: string;
@@ -10,7 +11,7 @@ export interface SignUpParams {
   email: string;
   phone?: string;
   password: string;
-  accountType: AccountType;
+  accountType: Exclude<AccountType, 'Administrator'>;
   businessName?: string;
   serviceCategory?: string;
   serviceArea?: string;
@@ -31,6 +32,8 @@ interface AuthContextType {
   providerDetail: ProviderDetail | null;
   isLoading: boolean;
   isConfigured: boolean;
+  profileError: string | null;
+  completeProfile: (params: Pick<SignUpParams, 'firstName' | 'lastName' | 'phone' | 'accountType'>) => Promise<{ error: string | null }>;
   signIn: (email: string, password: string) => Promise<{ error: string | null }>;
   signUp: (params: SignUpParams) => Promise<{ error: string | null; needsConfirmation?: boolean }>;
   resendVerificationEmail: (email: string) => Promise<{ error: string | null }>;
@@ -43,9 +46,11 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 // Helper to translate common Supabase error messages into clean, user-friendly language
-function formatAuthError(error: any): string {
+function formatAuthError(error: unknown): string {
   if (!error) return 'An unexpected error occurred.';
-  const msg = error.message || error.error_description || String(error);
+  const msg = error instanceof Error ? error.message
+    : typeof error === 'object' && 'message' in error && typeof error.message === 'string'
+      ? error.message : String(error);
 
   if (msg.includes('Invalid login credentials')) {
     return 'Invalid email or password. Please check your credentials and try again.';
@@ -71,8 +76,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [providerDetail, setProviderDetail] = useState<ProviderDetail | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [profileError, setProfileError] = useState<string | null>(null);
+  const activeUserId = useRef<string | null>(null);
+  const profileRequest = useRef(0);
 
-  const fetchProfileAndDetails = async (userId: string) => {
+  const fetchProfileAndDetails = useCallback(async (userId: string) => {
+    const request = ++profileRequest.current;
+    const isCurrent = () => activeUserId.current === userId && profileRequest.current === request;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 15000);
     try {
       if (!isSupabaseConfigured) return;
 
@@ -81,9 +93,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         .from('profiles')
         .select('*')
         .eq('id', userId)
-        .single();
+        .abortSignal(controller.signal)
+        .maybeSingle();
 
-      if (profileData && !profileErr) {
+      if (!isCurrent()) return;
+      if (profileErr) throw profileErr;
+      setProfileError(null);
+      setProviderDetail(null);
+      if (profileData) {
         setProfile(profileData as Profile);
 
         // 2. If provider, fetch provider details
@@ -92,20 +109,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             .from('provider_details')
             .select('*')
             .eq('user_id', userId)
+            .abortSignal(controller.signal)
             .single();
 
-          if (provData) {
+          if (provData && isCurrent()) {
             setProviderDetail(provData as ProviderDetail);
           }
         }
+      } else {
+        setProfile(null);
       }
     } catch (err) {
+      if (isCurrent()) setProfileError(formatAuthError(err));
       console.warn('[FixNear Auth] Error fetching profile:', err);
+    } finally {
+      clearTimeout(timeout);
     }
-  };
+  }, []);
 
   useEffect(() => {
     let isMounted = true;
+    // A stalled session refresh must not leave the whole marketplace behind a spinner.
+    const startupTimeout = setTimeout(() => {
+      if (isMounted) setIsLoading(false);
+    }, 15000);
 
     const initializeAuth = async () => {
       try {
@@ -120,11 +147,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         } else if (data.session && isMounted) {
           setSession(data.session);
           setUser(data.session.user);
+          activeUserId.current = data.session.user.id;
           await fetchProfileAndDetails(data.session.user.id);
         }
       } catch (err) {
         console.warn('[FixNear Auth] initialization error:', err);
       } finally {
+        clearTimeout(startupTimeout);
         if (isMounted) setIsLoading(false);
       }
     };
@@ -133,14 +162,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     // Listen to real-time auth state changes
     const { data: authListener } = supabase.auth.onAuthStateChange(
-      async (event, newSession) => {
+      (_event, newSession) => {
         if (!isMounted) return;
 
         setSession(newSession);
         setUser(newSession?.user ?? null);
+        if (activeUserId.current !== (newSession?.user.id ?? null)) {
+          setProfile(null);
+          setProviderDetail(null);
+          setProfileError(null);
+        }
+        activeUserId.current = newSession?.user.id ?? null;
 
         if (newSession?.user) {
-          await fetchProfileAndDetails(newSession.user.id);
+          // Supabase holds an auth lock during this callback. Run queries after it returns.
+          setTimeout(() => {
+            if (isMounted && activeUserId.current === newSession.user.id) {
+              void fetchProfileAndDetails(newSession.user.id);
+            }
+          }, 0);
         } else {
           setProfile(null);
           setProviderDetail(null);
@@ -151,31 +191,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     return () => {
       isMounted = false;
+      clearTimeout(startupTimeout);
+      activeUserId.current = null;
       authListener?.subscription?.unsubscribe();
     };
-  }, []);
+  }, [fetchProfileAndDetails]);
 
-  const refreshProfile = async () => {
-    if (user?.id) {
-      await fetchProfileAndDetails(user.id);
+  const refreshProfile = useCallback(async () => {
+    if (activeUserId.current) {
+      await fetchProfileAndDetails(activeUserId.current);
     }
-  };
+  }, [fetchProfileAndDetails]);
 
   const signIn = async (email: string, password: string): Promise<{ error: string | null }> => {
     if (!isSupabaseConfigured) {
-      // Demo fallback
-      const mockProfile: Profile = {
-        id: 'demo-user-id',
-        first_name: email.split('@')[0],
-        last_name: 'Demo',
-        email,
-        phone: '123-456-7890',
-        account_type: 'Customer',
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-      };
-      setProfile(mockProfile);
-      return { error: null };
+      return { error: 'Sign-in is unavailable until Supabase is configured.' };
     }
 
     try {
@@ -193,7 +223,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       return { error: null };
-    } catch (err: any) {
+    } catch (err: unknown) {
       return { error: formatAuthError(err) };
     }
   };
@@ -202,22 +232,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     params: SignUpParams
   ): Promise<{ error: string | null; needsConfirmation?: boolean }> => {
     if (!isSupabaseConfigured) {
-      // Demo fallback
-      const mockProfile: Profile = {
-        id: 'demo-user-id',
-        first_name: params.firstName,
-        last_name: params.lastName,
-        email: params.email,
-        phone: params.phone,
-        account_type: params.accountType,
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-      };
-      setProfile(mockProfile);
-      return { error: null, needsConfirmation: false };
+      return { error: 'Registration is unavailable until Supabase is configured.' };
     }
-
     try {
+      const metadata = registrationMetadata(params);
       // 1. Create auth user in Supabase with deep-link redirect
       const redirectTo = Linking.createURL('auth/callback');
       const { data: authData, error: authError } = await supabase.auth.signUp({
@@ -225,12 +243,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         password: params.password,
         options: {
           emailRedirectTo: redirectTo,
-          data: {
-            first_name: params.firstName.trim(),
-            last_name: params.lastName.trim(),
-            phone: params.phone?.trim() || null,
-            account_type: params.accountType,
-          },
+          data: metadata,
         },
       });
 
@@ -238,40 +251,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return { error: formatAuthError(authError) };
       }
 
+      // The database trigger owns profile creation, including confirmation-required signups.
       if (authData.user) {
-        // 2. Insert record into public.profiles
-        const { error: profileError } = await supabase.from('profiles').insert([
-          {
-            id: authData.user.id,
-            first_name: params.firstName.trim(),
-            last_name: params.lastName.trim(),
-            email: params.email.trim(),
-            phone: params.phone?.trim() || null,
-            account_type: params.accountType,
-          },
-        ]);
-
-        if (profileError) {
-          console.warn('[FixNear Auth] profiles table insert warning:', profileError.message);
-        }
-
-        // 3. If service provider, insert initial provider_details record
-        if (params.accountType === 'Service Provider') {
-          const { error: provError } = await supabase.from('provider_details').insert([
-            {
-              user_id: authData.user.id,
-              business_name: params.businessName || `${params.firstName}'s Services`,
-              service_area: params.serviceArea || 'Local Area',
-              description: params.description || null,
-              approval_status: 'pending',
-            },
-          ]);
-
-          if (provError) {
-            console.warn('[FixNear Auth] provider_details insert warning:', provError.message);
-          }
-        }
-
         const needsConfirmation = !authData.session;
         if (authData.session) {
           await fetchProfileAndDetails(authData.user.id);
@@ -281,14 +262,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       return { error: 'Failed to create user account.' };
-    } catch (err: any) {
+    } catch (err: unknown) {
       return { error: formatAuthError(err) };
     }
   };
 
   const resendVerificationEmail = async (email: string): Promise<{ error: string | null }> => {
     if (!isSupabaseConfigured) {
-      return { error: null };
+      return { error: 'Email verification is unavailable until Supabase is configured.' };
     }
     try {
       const redirectTo = Linking.createURL('auth/callback');
@@ -308,10 +289,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const resetPassword = async (email: string): Promise<{ error: string | null }> => {
     if (!isSupabaseConfigured) {
-      return { error: null };
+      return { error: 'Password reset is unavailable until Supabase is configured.' };
     }
     try {
-      const redirectTo = Linking.createURL('auth/callback');
+      const redirectTo = Linking.createURL('auth/callback', { queryParams: { type: 'recovery' } });
       const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
         redirectTo,
       });
@@ -319,7 +300,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return { error: formatAuthError(error) };
       }
       return { error: null };
-    } catch (err: any) {
+    } catch (err: unknown) {
       return { error: formatAuthError(err) };
     }
   };
@@ -329,12 +310,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return { error: 'Not authenticated' };
     }
     if (!isSupabaseConfigured) {
-      setProfile({
-        ...profile,
-        ...updates,
-        updated_at: new Date().toISOString(),
-      });
-      return { error: null };
+      return { error: 'Profile updates are unavailable until Supabase is configured.' };
     }
 
     try {
@@ -369,10 +345,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch (err) {
       console.warn('[FixNear Auth] signOut error:', err);
     } finally {
+      activeUserId.current = null;
+      profileRequest.current += 1;
       setSession(null);
       setUser(null);
       setProfile(null);
       setProviderDetail(null);
+    }
+  };
+
+  const completeProfile: AuthContextType['completeProfile'] = async (params) => {
+    if (!user || !isSupabaseConfigured) return { error: 'Please sign in first.' };
+    try {
+      const metadata = registrationMetadata(params);
+      const { error } = await supabase.rpc('complete_my_profile', {
+        p_first_name: metadata.first_name,
+        p_last_name: metadata.last_name,
+        p_phone: metadata.phone,
+        p_account_type: metadata.account_type,
+      });
+      if (error) return { error: error.message };
+      await refreshProfile();
+      return { error: null };
+    } catch (err: unknown) {
+      return { error: formatAuthError(err) };
     }
   };
 
@@ -385,6 +381,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         providerDetail,
         isLoading,
         isConfigured: isSupabaseConfigured,
+        profileError,
+        completeProfile,
         signIn,
         signUp,
         resendVerificationEmail,
