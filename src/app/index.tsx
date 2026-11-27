@@ -1,98 +1,186 @@
-import * as Device from 'expo-device';
-import { Platform, StyleSheet } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import React, { useState } from 'react';
+import { View, Text, StyleSheet, ScrollView, Pressable } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { router } from 'expo-router';
+import { Sparkles, ChevronRight } from 'lucide-react-native';
 
-import { AnimatedIcon } from '@/components/animated-icon';
-import { HintRow } from '@/components/hint-row';
-import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
-import { WebBadge } from '@/components/web-badge';
-import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
-
-function getDevMenuHint() {
-  if (Platform.OS === 'web') {
-    return <ThemedText type="small">use browser devtools</ThemedText>;
-  }
-  if (Device.isDevice) {
-    return (
-      <ThemedText type="small">
-        shake device or press <ThemedText type="code">m</ThemedText> in terminal
-      </ThemedText>
-    );
-  }
-  const shortcut = Platform.OS === 'android' ? 'cmd+m (or ctrl+m)' : 'cmd+d';
-  return (
-    <ThemedText type="small">
-      press <ThemedText type="code">{shortcut}</ThemedText>
-    </ThemedText>
-  );
-}
+import { FixNearColors, MaxContentWidth } from '@/constants/theme';
+import { HomeHeader } from '@/components/home-header';
+import { SearchBar } from '@/components/search-bar';
+import { HomeBannerCarousel } from '@/components/home-banner-carousel';
+import { HomePopularServices } from '@/components/home-popular-services';
+import { HomeCategoriesGrid } from '@/components/home-categories-grid';
+import { HomeRecommendedServices } from '@/components/home-recommended-services';
+import { NearbyProfessionals } from '@/components/nearby-professionals';
+import { HomeRecentWork } from '@/components/home-recent-work';
+import { HomeWhyChoose } from '@/components/home-why-choose';
+import { BottomNavigation } from '@/components/bottom-navigation';
+import { RecommendedService } from '@/constants/service-images';
+import { ServiceProvider } from '@/types/provider';
 
 export default function HomeScreen() {
+  const insets = useSafeAreaInsets();
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedLocation, setSelectedLocation] = useState('Downtown, Metro');
+
+  const handleSearchSubmit = () => {
+    router.push({
+      pathname: '/search',
+      params: searchQuery.trim() ? { q: searchQuery.trim() } : {},
+    });
+  };
+
+  const handleBookService = (service: RecommendedService) => {
+    router.push({
+      pathname: '/services/[id]',
+      params: { id: service.category },
+    });
+  };
+
+  const handleViewProviderProfile = (provider: ServiceProvider) => {
+    router.push({
+      pathname: '/providers/[id]',
+      params: { id: provider.id },
+    });
+  };
+
   return (
-    <ThemedView style={styles.container}>
-      <SafeAreaView style={styles.safeArea}>
-        <ThemedView style={styles.heroSection}>
-          <AnimatedIcon />
-          <ThemedText type="title" style={styles.title}>
-            Welcome to&nbsp;Expo
-          </ThemedText>
-        </ThemedView>
-
-        <ThemedText type="code" style={styles.code}>
-          get started
-        </ThemedText>
-
-        <ThemedView type="backgroundElement" style={styles.stepContainer}>
-          <HintRow
-            title="Try editing"
-            hint={<ThemedText type="code">src/app/index.tsx</ThemedText>}
+    <View style={styles.screen}>
+      <ScrollView
+        style={styles.scrollView}
+        contentContainerStyle={[
+          styles.scrollContent,
+          {
+            paddingTop: insets.top + 8,
+            paddingBottom: 110, // Comfortable clearance for BottomNavigation
+          },
+        ]}
+        showsVerticalScrollIndicator={false}>
+        <View style={styles.centerWrapper}>
+          {/* Section A: Location Header */}
+          <HomeHeader
+            selectedLocation={selectedLocation}
+            onLocationChange={setSelectedLocation}
           />
-          <HintRow title="Dev tools" hint={getDevMenuHint()} />
-          <HintRow
-            title="Fresh start"
-            hint={<ThemedText type="code">npm run reset-project</ThemedText>}
-          />
-        </ThemedView>
 
-        {Platform.OS === 'web' && <WebBadge />}
-      </SafeAreaView>
-    </ThemedView>
+          {/* Section B: Search Bar */}
+          <View style={styles.searchSection}>
+            <SearchBar
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+              onSubmitEditing={handleSearchSubmit}
+              onFocus={() => router.push('/search')}
+              onFilterPress={() =>
+                router.push({ pathname: '/search', params: { openFilters: 'true' } })
+              }
+              placeholder="What service do you need?"
+            />
+          </View>
+
+          {/* Smart Problem Finder Banner */}
+          <Pressable
+            onPress={() => router.push('/problem-finder')}
+            style={({ pressed }) => [styles.problemBanner, pressed && styles.problemBannerPressed]}
+            accessibilityRole="button"
+            accessibilityLabel="Open Smart Problem Finder"
+          >
+            <View style={styles.problemBannerIcon}>
+              <Sparkles size={20} color={FixNearColors.white} strokeWidth={2.4} />
+            </View>
+            <View style={styles.problemBannerTextCol}>
+              <Text style={styles.problemBannerTitle}>What&apos;s the problem today?</Text>
+              <Text style={styles.problemBannerSub}>
+                Tell us what needs fixing. We&apos;ll match you with the right pro.
+              </Text>
+            </View>
+            <ChevronRight size={20} color={FixNearColors.primary} strokeWidth={2.5} />
+          </Pressable>
+
+          {/* Section C: Promotional Banner Carousel */}
+          <HomeBannerCarousel />
+
+          {/* Section D: Popular Services */}
+          <HomePopularServices />
+
+          {/* Section E: Service Categories (6 Image-Based Cards) */}
+          <HomeCategoriesGrid />
+
+          {/* Section F: Recommended for You */}
+          <HomeRecommendedServices onBookService={handleBookService} />
+
+          {/* Section G: Nearby Professionals */}
+          <NearbyProfessionals
+            onExplorePress={() => router.push('/explore')}
+            onViewProfile={handleViewProviderProfile}
+          />
+
+          {/* Section H: Recent Work From Professionals */}
+          <HomeRecentWork />
+
+          {/* Section I: Why Choose FixNear? Trust Section */}
+          <HomeWhyChoose />
+        </View>
+      </ScrollView>
+
+      {/* Persistent Bottom Navigation */}
+      <BottomNavigation />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
+  screen: {
     flex: 1,
-    justifyContent: 'center',
-    flexDirection: 'row',
+    backgroundColor: FixNearColors.background,
   },
-  safeArea: {
+  scrollView: {
     flex: 1,
-    paddingHorizontal: Spacing.four,
+  },
+  scrollContent: {
+    paddingHorizontal: 18,
     alignItems: 'center',
-    gap: Spacing.three,
-    paddingBottom: BottomTabInset + Spacing.three,
+  },
+  centerWrapper: {
+    width: '100%',
     maxWidth: MaxContentWidth,
+    gap: 24,
   },
-  heroSection: {
+  searchSection: {
+    width: '100%',
+  },
+  problemBanner: {
+    flexDirection: 'row',
     alignItems: 'center',
+    gap: 12,
+    backgroundColor: FixNearColors.primaryMuted,
+    borderRadius: 16,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+  },
+  problemBannerPressed: {
+    opacity: 0.85,
+  },
+  problemBannerIcon: {
+    width: 42,
+    height: 42,
+    borderRadius: 12,
+    backgroundColor: FixNearColors.primary,
     justifyContent: 'center',
+    alignItems: 'center',
+  },
+  problemBannerTextCol: {
     flex: 1,
-    paddingHorizontal: Spacing.four,
-    gap: Spacing.four,
+    gap: 2,
   },
-  title: {
-    textAlign: 'center',
+  problemBannerTitle: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: FixNearColors.darkNavy,
   },
-  code: {
-    textTransform: 'uppercase',
-  },
-  stepContainer: {
-    gap: Spacing.three,
-    alignSelf: 'stretch',
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.four,
-    borderRadius: Spacing.four,
+  problemBannerSub: {
+    fontSize: 12,
+    color: FixNearColors.secondaryText,
+    lineHeight: 16,
   },
 });

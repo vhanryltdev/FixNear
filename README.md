@@ -1,56 +1,152 @@
-# Welcome to your Expo app 👋
+# FixNear — Premium Local Services Marketplace
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+**Tagline:** *Find Help. Fix Problems.*
 
-## Get started
+FixNear is a full-stack mobile and web marketplace application connecting customers with verified local service professionals for repairs, maintenance, installations, and technical support.
 
-1. Install dependencies
+Built with **React Native**, **Expo SDK 58**, **Expo Router**, **TypeScript**, and **Supabase**.
 
-   ```bash
-   npm install
-   ```
+---
 
-2. Start the app
+## 📱 Core Features
 
-   ```bash
-   npx expo start
-   ```
+### 1. Customer Marketplace Experience
+- **Interactive Location Header:** Real-time service location selection with customizable neighborhood presets.
+- **Modern Search & Filter System:** Search by category, trade specialty, provider name, or common household problems.
+- **Promotional Banners Carousel:** Swipeable cards highlighting seasonal offers (AC repair, motorcycle tune-ups, home fixes, PC diagnostics).
+- **Popular Services Carousel:** Rapid-access cards for top weekly services with transparent starting prices.
+- **6 Image-Based Service Categories:**
+  1. Cars & Automotive
+  2. Appliances
+  3. Home & House
+  4. Motorcycles
+  5. Electronics
+  6. PC & Computers
+- **Recommended For You:** High-rating service packages with duration, verified badges, and 1-tap booking.
+- **Nearby Professionals:** Vetted local specialists with ratings, reviews, verified badges, and real-time availability.
+- **Recent Work Feed:** Photo-based portfolio posts from professionals with high-resolution image inspection modals.
+- **Why Choose FixNear?:** Customer trust pillars (Verified Pros, Transparent Pricing, Real Reviews, Easy Booking).
 
-In the output, you'll find options to open the app in a
+### 2. Comprehensive Professional Profile & Portfolio
+- Detailed profiles with ratings, review count, completed job stats, hourly rates, and bio.
+- **Portfolio Gallery:** Project photo logs, before-and-after work, service category tags, and full-screen image inspection.
+- **Interactive Service Request:** 3-step booking wizard (Select package -> Describe problem & upload photos -> Set schedule & location -> Review & submit).
+- **Direct Messaging:** Instant chat with providers from their profile.
+- **Favorites:** 1-tap save/unsave professionals with instant feedback.
 
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
+### 3. Service Provider Interface & Dashboard
+- **Role-Based Bottom Navigation:** Dedicated provider navigation.
+- **Provider Dashboard:**
+  - Key business metrics: Total Requests, Pending, Completed Jobs, Earnings ($).
+  - Availability Toggle: Live switch between *Available Now* (🟢) and *Busy* (🔴).
+  - Incoming Requests Manager: Accept or decline service requests with real-time status updates.
+  - Published Services Management: Add new service packages and update rates.
+  - Project Portfolio Publisher: Upload completed work with images, categories, and descriptions.
 
-You can start developing by editing the files inside the **src/app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
+### 4. Messaging & Bookings Management
+- **Conversations & Chat:** One-to-one real-time customer-provider messaging with timestamps, online indicators, and search.
+- **Bookings Lifecycle:** Track Upcoming, Completed, and Cancelled requests with reference IDs, full details modal, and cancellation safeguards.
 
-## Get a fresh project
+---
 
-When you're ready, run:
+## 🛠️ Technology Stack
 
+| Layer | Technology |
+|---|---|
+| **Framework** | Expo SDK 58 (React Native 0.88) |
+| **Routing** | Expo Router (File-based navigation in `src/app`) |
+| **Language** | TypeScript (Strict mode, zero compilation errors) |
+| **Backend & DB** | Supabase (PostgreSQL, Supabase Auth, Row Level Security) |
+| **Storage** | Supabase Storage (`avatars` and `portfolio` buckets) |
+| **Icons** | Lucide React Native (`lucide-react-native`) |
+| **Platform Storage** | SSR-safe platform-adaptive auth storage (Native + Web) |
+
+---
+
+## 🚀 Getting Started
+
+### 1. Prerequisites
+- Node.js (v18 or higher recommended)
+- npm or yarn
+
+### 2. Installation
 ```bash
-npm run reset-project
+npm install
 ```
 
-This command will move the starter code to the **example** directory and create a blank **src/app** directory where you can start developing.
+### 3. Environment Configuration
+Copy `.env.example` to `.env`:
+```bash
+cp .env.example .env
+```
+Update your credentials in `.env`:
+```env
+EXPO_PUBLIC_SUPABASE_URL=https://your-project-ref.supabase.co
+EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY=your-actual-anon-or-publishable-key
+```
+*Note: If no credentials are provided, FixNear automatically runs in offline/demo mode so all screens and flows remain 100% interactive for testing.*
 
-### Other setup steps
+### 4. Running the Development Server
+```bash
+# Start standard Expo bundler
+npx expo start
 
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
+# Open on Android Emulator / Device
+npx expo start --android
 
-## Learn more
+# Open on Web Browser (Zero SSR errors)
+npx expo start --web
+```
 
-To learn more about developing your project with Expo, look at the following resources:
+---
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+## 🗄️ Database Setup & Migrations
 
-## Join the community
+FixNear includes a complete PostgreSQL migration file covering all 12 core tables, Row Level Security (RLS) policies, indexes, and storage buckets:
 
-Join our community of developers creating universal apps.
+**Migration File:** `supabase/migrations/20261125_fixnear_complete_marketplace.sql`
 
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+### How to apply:
+1. Log in to your [Supabase Dashboard](https://supabase.com/dashboard).
+2. Open your FixNear project -> **SQL Editor**.
+3. Create a **New query**.
+4. Paste the contents of `supabase/migrations/20261125_fixnear_complete_marketplace.sql` and click **Run**.
+
+---
+
+## 📦 Production Builds
+
+### Android Build (EAS)
+```bash
+# Install EAS CLI
+npm install -g eas-cli
+
+# Configure build
+eas build:configure
+
+# Build Android APK / AAB
+eas build --platform android --profile production
+```
+
+### Web Production Export
+```bash
+npx expo export --platform web
+```
+The static web bundle will be generated inside the `dist/` directory, ready to be hosted on Vercel, Netlify, Cloudflare Pages, or AWS S3.
+
+---
+
+## 🧪 Quality Assurance & Type Checking
+
+To verify TypeScript integrity at any time:
+```bash
+npx tsc --noEmit
+```
+To run linting:
+```bash
+npx expo lint
+```
+
+---
+
+*FixNear — Built with craftsmanship for local communities.*

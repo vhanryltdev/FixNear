@@ -24,6 +24,22 @@ export const Colors = {
   },
 } as const;
 
+/**
+ * FixNear Official Design Guidelines Color Palette
+ */
+export const FixNearColors = {
+  primary: '#2563EB',
+  background: '#F8FAFC',
+  darkNavy: '#0F172A',
+  white: '#FFFFFF',
+  secondaryText: '#64748B',
+  border: '#E2E8F0',
+  cardBackground: '#FFFFFF',
+  primaryMuted: '#EFF6FF',
+  starYellow: '#F59E0B',
+  successGreen: '#10B981',
+} as const;
+
 export type ThemeColor = keyof typeof Colors.light & keyof typeof Colors.dark;
 
 export const Fonts = Platform.select({

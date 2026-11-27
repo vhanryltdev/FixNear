@@ -1,0 +1,2074 @@
+import React, { useState } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  Pressable,
+  TextInput,
+  ScrollView,
+  KeyboardAvoidingView,
+  Platform,
+  ActivityIndicator,
+  Alert,
+  Modal,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { router } from 'expo-router';
+import {
+  User,
+  Mail,
+  Phone,
+  Lock,
+  Eye,
+  EyeOff,
+  ChevronRight,
+  LogOut,
+  Wrench,
+  Settings,
+  Heart,
+  Calendar,
+  HelpCircle,
+  ArrowLeft,
+  Building,
+  MapPin,
+  CheckCircle,
+  X,
+  Camera,
+  Shield,
+} from 'lucide-react-native';
+import { FixNearColors, MaxContentWidth } from '@/constants/theme';
+import { BottomNavigation } from '@/components/bottom-navigation';
+import { UserAvatar } from '@/components/ui/UserAvatar';
+import { pickImageFromDevice, uploadImageToSupabase } from '@/lib/storage';
+import { useAuth } from '@/hooks/useAuth';
+
+// ─── Types ───────────────────────────────────────────────────────────────────
+
+type ProfileView = 'landing' | 'login' | 'register' | 'forgot-password' | 'profile';
+
+interface UserData {
+  id?: string;
+  name: string;
+  email: string;
+  phone?: string;
+  accountType: string;
+  initials: string;
+  avatarColor: string;
+}
+
+interface LoginForm {
+  email: string;
+  password: string;
+}
+
+interface LoginErrors {
+  email?: string;
+  password?: string;
+}
+
+interface RegisterForm {
+  firstName: string;
+  lastName: string;
+  email: string;
+  phone: string;
+  password: string;
+  confirmPassword: string;
+  accountType: 'Customer' | 'Service Provider';
+  businessName?: string;
+  serviceArea?: string;
+  description?: string;
+}
+
+interface RegisterErrors {
+  firstName?: string;
+  lastName?: string;
+  email?: string;
+  phone?: string;
+  password?: string;
+  confirmPassword?: string;
+}
+
+// ─── Avatar colours palette ───────────────────────────────────────────────────
+
+const AVATAR_COLORS = ['#2563EB', '#7C3AED', '#059669', '#D97706', '#DC2626', '#0891B2'];
+
+function getAvatarColor(name: string): string {
+  let hash = 0;
+  for (let i = 0; i < name.length; i++) hash += name.charCodeAt(i);
+  return AVATAR_COLORS[hash % AVATAR_COLORS.length];
+}
+
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/);
+  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+  return name.slice(0, 2).toUpperCase();
+}
+
+// ─── Shared sub-components ────────────────────────────────────────────────────
+
+function FormInput({
+  icon: Icon,
+  placeholder,
+  value,
+  onChangeText,
+  error,
+  secureTextEntry,
+  keyboardType,
+  autoCapitalize,
+  rightElement,
+}: {
+  icon: React.ComponentType<{ size: number; color: string; strokeWidth: number }>;
+  placeholder: string;
+  value: string;
+  onChangeText: (t: string) => void;
+  error?: string;
+  secureTextEntry?: boolean;
+  keyboardType?: 'default' | 'email-address' | 'phone-pad';
+  autoCapitalize?: 'none' | 'words' | 'sentences';
+  rightElement?: React.ReactNode;
+}) {
+  return (
+    <View style={styles.inputGroup}>
+      <View style={[styles.inputRow, error ? styles.inputRowError : null]}>
+        <Icon size={18} color={FixNearColors.secondaryText} strokeWidth={2} />
+        <TextInput
+          style={styles.textInput}
+          placeholder={placeholder}
+          placeholderTextColor={FixNearColors.secondaryText}
+          value={value}
+          onChangeText={onChangeText}
+          secureTextEntry={secureTextEntry}
+          keyboardType={keyboardType ?? 'default'}
+          autoCapitalize={autoCapitalize ?? 'sentences'}
+        />
+        {rightElement}
+      </View>
+      {error ? <Text style={styles.errorText}>{error}</Text> : null}
+    </View>
+  );
+}
+
+// ─── Main screen ──────────────────────────────────────────────────────────────
+
+export default function ProfileScreen() {
+  const insets = useSafeAreaInsets();
+  const {
+    profile,
+    isConfigured,
+    signIn,
+    signUp,
+    resetPassword,
+    updateProfile,
+    signOut,
+  } = useAuth();
+  const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
+
+  // ── Top-level state ──
+  const [view, setView] = useState<ProfileView>('landing');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [guestUser, setGuestUser] = useState<UserData | null>(null);
+
+  // Active user data derived from Supabase profile or guest session
+  const activeUser: UserData | null = profile
+    ? {
+        id: profile.id,
+        name: `${profile.first_name} ${profile.last_name}`.trim(),
+        email: profile.email,
+        phone: profile.phone || '',
+        accountType: profile.account_type,
+        initials: getInitials(`${profile.first_name} ${profile.last_name}`),
+        avatarColor: getAvatarColor(`${profile.first_name} ${profile.last_name}`),
+      }
+    : guestUser;
+
+  // Derive active view: authenticated users see 'profile', unauthenticated see view state
+  const currentView: ProfileView = (profile || guestUser) ? 'profile' : view;
+
+  const user = activeUser;
+  const isLoading = isSubmitting;
+
+  // ── Login form state ──
+  const [loginForm, setLoginForm] = useState<LoginForm>({ email: '', password: '' });
+  const [loginErrors, setLoginErrors] = useState<LoginErrors>({});
+  const [showLoginPassword, setShowLoginPassword] = useState(false);
+
+  // ── Forgot password state ──
+  const [forgotEmail, setForgotEmail] = useState('');
+  const [forgotError, setForgotError] = useState<string | undefined>();
+  const [forgotSuccess, setForgotSuccess] = useState(false);
+
+  // ── Register form state ──
+  const [registerForm, setRegisterForm] = useState<RegisterForm>({
+    firstName: '',
+    lastName: '',
+    email: '',
+    phone: '',
+    password: '',
+    confirmPassword: '',
+    accountType: 'Customer',
+    businessName: '',
+    serviceArea: '',
+    description: '',
+  });
+  const [registerErrors, setRegisterErrors] = useState<RegisterErrors>({});
+  const [showRegPassword, setShowRegPassword] = useState(false);
+  const [showRegConfirm, setShowRegConfirm] = useState(false);
+
+  // ── Profile & Provider Dashboard state (unconditional hooks at top level) ──
+  const [activeAccountType, setActiveAccountType] = useState<string>(
+    user?.accountType ?? 'Customer'
+  );
+  const [providerAvailable, setProviderAvailable] = useState(true);
+  const [showEditProfileModal, setShowEditProfileModal] = useState(false);
+  const [showFavoritesModal, setShowFavoritesModal] = useState(false);
+  const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [showSupportModal, setShowSupportModal] = useState(false);
+  const [showAddServiceModal, setShowAddServiceModal] = useState(false);
+
+  // Profile editable fields
+  const [editName, setEditName] = useState(user?.name ?? 'Alex Johnson');
+  const [editPhone, setEditPhone] = useState(user?.phone ?? '+1 (555) 382-9102');
+
+  // Provider services state
+  const [customServices, setCustomServices] = useState([
+    { id: 's1', title: 'Diagnostic & Inspection', price: '$45' },
+    { id: 's2', title: 'Standard Repair & Part Replace', price: '$65/hr' },
+    { id: 's3', title: 'Complete Overhaul & Maintenance', price: '$120' },
+  ]);
+  const [newSrvTitle, setNewSrvTitle] = useState('');
+  const [newSrvPrice, setNewSrvPrice] = useState('');
+
+  // Provider incoming requests state
+  const [incomingRequests, setIncomingRequests] = useState([
+    {
+      id: 'req-1',
+      customer: 'Sarah Jenkins',
+      service: 'Aircon Water Leak & Cleaning',
+      time: 'Tomorrow at 10:00 AM',
+      address: '452 Elm Street, Downtown',
+      price: '$65',
+      status: 'pending',
+    },
+    {
+      id: 'req-2',
+      customer: 'Michael Torres',
+      service: 'Motorcycle Chain & Oil Change',
+      time: 'Friday at 2:30 PM',
+      address: '891 Oak Avenue, West End',
+      price: '$50',
+      status: 'pending',
+    },
+  ]);
+
+  // ── Helpers ──
+  const resetForms = () => {
+    setLoginForm({ email: '', password: '' });
+    setLoginErrors({});
+    setShowLoginPassword(false);
+    setForgotEmail('');
+    setForgotError(undefined);
+    setForgotSuccess(false);
+    setRegisterForm({
+      firstName: '',
+      lastName: '',
+      email: '',
+      phone: '',
+      password: '',
+      confirmPassword: '',
+      accountType: 'Customer',
+      businessName: '',
+      serviceArea: '',
+      description: '',
+    });
+    setRegisterErrors({});
+    setShowRegPassword(false);
+    setShowRegConfirm(false);
+  };
+
+  // ── Forgot Password handler ──
+  const handleForgotPassword = async () => {
+    if (!forgotEmail.trim()) {
+      setForgotError('Email is required');
+      return;
+    }
+    setForgotError(undefined);
+    setIsSubmitting(true);
+    const { error } = await resetPassword(forgotEmail.trim());
+    setIsSubmitting(false);
+
+    if (error) {
+      Alert.alert('Reset Failed', error);
+      return;
+    }
+
+    setForgotSuccess(true);
+  };
+
+  // ── Login handler ──
+  const handleLogin = async () => {
+    const errors: LoginErrors = {};
+    if (!loginForm.email.trim()) errors.email = 'Email is required';
+    if (!loginForm.password) errors.password = 'Password is required';
+    setLoginErrors(errors);
+    if (Object.keys(errors).length > 0) return;
+
+    setIsSubmitting(true);
+    const { error } = await signIn(loginForm.email, loginForm.password);
+    setIsSubmitting(false);
+
+    if (error) {
+      Alert.alert('Login Failed', error);
+      return;
+    }
+
+    setView('profile');
+    resetForms();
+  };
+
+  // ── Register handler ──
+  const handleRegister = async () => {
+    const errors: RegisterErrors = {};
+    if (!registerForm.firstName.trim()) errors.firstName = 'First name is required';
+    if (!registerForm.lastName.trim()) errors.lastName = 'Last name is required';
+    if (!registerForm.email.trim()) errors.email = 'Email is required';
+    if (!registerForm.phone.trim()) errors.phone = 'Phone number is required';
+    if (!registerForm.password) errors.password = 'Password is required';
+    if (!registerForm.confirmPassword) {
+      errors.confirmPassword = 'Please confirm your password';
+    } else if (registerForm.password !== registerForm.confirmPassword) {
+      errors.confirmPassword = 'Passwords do not match';
+    }
+    setRegisterErrors(errors);
+    if (Object.keys(errors).length > 0) return;
+
+    setIsSubmitting(true);
+    const { error, needsConfirmation } = await signUp({
+      firstName: registerForm.firstName,
+      lastName: registerForm.lastName,
+      email: registerForm.email,
+      phone: registerForm.phone,
+      password: registerForm.password,
+      accountType: registerForm.accountType,
+      businessName: registerForm.businessName,
+      serviceArea: registerForm.serviceArea,
+      description: registerForm.description,
+    });
+    setIsSubmitting(false);
+
+    if (error) {
+      Alert.alert('Registration Failed', error);
+      return;
+    }
+
+    resetForms();
+
+    if (needsConfirmation) {
+      Alert.alert(
+        'Account Created!',
+        'Your account has been registered in Supabase! If email confirmation is enabled, please check your inbox to confirm, then log in.',
+        [{ text: 'Go to Login', onPress: () => setView('login') }]
+      );
+    } else {
+      setView('profile');
+    }
+  };
+
+  // ── Logout handler ──
+  const handleLogout = () => {
+    Alert.alert('Log Out', 'Are you sure you want to log out?', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Log Out',
+        style: 'destructive',
+        onPress: async () => {
+          await signOut();
+          setGuestUser(null);
+          setView('landing');
+        },
+      },
+    ]);
+  };
+
+  // ── Guest handler ──
+  const handleGuest = () => {
+    setGuestUser({
+      name: 'Guest User',
+      email: 'guest@fixnear.com',
+      accountType: 'Customer',
+      initials: 'GU',
+      avatarColor: '#64748B',
+    });
+    setView('profile');
+  };
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // VIEW 1 — Logged-Out Landing
+  // ═══════════════════════════════════════════════════════════════════════════
+  if (currentView === 'landing') {
+    return (
+      <View style={[styles.screen, { paddingTop: insets.top }]}>
+        <ScrollView
+          contentContainerStyle={[styles.landingContainer, { paddingBottom: 20 }]}
+          showsVerticalScrollIndicator={false}
+        >
+          {/* Logo badge */}
+          <View style={styles.logoBadge}>
+            <Wrench size={32} color={FixNearColors.white} strokeWidth={2.5} />
+          </View>
+
+          <Text style={styles.brandName}>FixNear</Text>
+          <Text style={styles.landingHeading}>Welcome to FixNear</Text>
+          <Text style={styles.landingDesc}>
+            Join our community to manage your bookings, connect with professionals, and get help
+            whenever you need it.
+          </Text>
+
+          <View style={styles.landingButtons}>
+            <Pressable
+              style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}
+              onPress={() => setView('login')}
+              accessibilityLabel="Login"
+            >
+              <Text style={styles.primaryBtnText}>Login</Text>
+            </Pressable>
+
+            <Pressable
+              style={({ pressed }) => [styles.outlineBtn, pressed && styles.pressed]}
+              onPress={() => setView('register')}
+              accessibilityLabel="Create Account"
+            >
+              <Text style={styles.outlineBtnText}>Create Account</Text>
+            </Pressable>
+
+            <Pressable onPress={handleGuest} style={styles.guestLink} accessibilityLabel="Continue as Guest">
+              <Text style={styles.guestText}>Continue as Guest</Text>
+            </Pressable>
+          </View>
+        </ScrollView>
+        <BottomNavigation />
+      </View>
+    );
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // VIEW 2 — Login Form
+  // ═══════════════════════════════════════════════════════════════════════════
+  if (currentView === 'login') {
+    return (
+      <View style={[styles.screen, { paddingTop: insets.top }]}>
+        {/* Back button */}
+        <Pressable
+          style={[styles.backBtn, { marginTop: 8 }]}
+          onPress={() => { setLoginErrors({}); setView('landing'); }}
+          accessibilityLabel="Go back"
+        >
+          <ArrowLeft size={22} color={FixNearColors.darkNavy} strokeWidth={2} />
+        </Pressable>
+
+        <KeyboardAvoidingView
+          style={{ flex: 1 }}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        >
+          <ScrollView
+            contentContainerStyle={[styles.formContainer, { paddingBottom: insets.bottom + 24 }]}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
+            <Text style={styles.formTitle}>Welcome Back</Text>
+            <Text style={styles.formSubtitle}>Sign in to your FixNear account</Text>
+
+            <FormInput
+              icon={Mail}
+              placeholder="Email address"
+              value={loginForm.email}
+              onChangeText={(t) => setLoginForm((f) => ({ ...f, email: t }))}
+              error={loginErrors.email}
+              keyboardType="email-address"
+              autoCapitalize="none"
+            />
+
+            <FormInput
+              icon={Lock}
+              placeholder="Password"
+              value={loginForm.password}
+              onChangeText={(t) => setLoginForm((f) => ({ ...f, password: t }))}
+              error={loginErrors.password}
+              secureTextEntry={!showLoginPassword}
+              autoCapitalize="none"
+              rightElement={
+                <Pressable onPress={() => setShowLoginPassword((v) => !v)} hitSlop={8}>
+                  {showLoginPassword ? (
+                    <EyeOff size={18} color={FixNearColors.secondaryText} strokeWidth={2} />
+                  ) : (
+                    <Eye size={18} color={FixNearColors.secondaryText} strokeWidth={2} />
+                  )}
+                </Pressable>
+              }
+            />
+
+            <Pressable
+              onPress={() => {
+                setForgotEmail(loginForm.email);
+                setForgotSuccess(false);
+                setView('forgot-password');
+              }}
+              style={styles.forgotBtn}
+            >
+              <Text style={styles.forgotText}>Forgot password?</Text>
+            </Pressable>
+
+            <Pressable
+              style={({ pressed }) => [styles.primaryBtn, { marginTop: 8 }, pressed && styles.pressed]}
+              onPress={handleLogin}
+              disabled={isLoading}
+              accessibilityLabel="Login"
+            >
+              {isLoading ? (
+                <ActivityIndicator color={FixNearColors.white} size="small" />
+              ) : (
+                <Text style={styles.primaryBtnText}>Login</Text>
+              )}
+            </Pressable>
+
+            <View style={styles.switchRow}>
+              <Text style={styles.switchText}>Don&apos;t have an account? </Text>
+              <Pressable onPress={() => { setLoginErrors({}); setView('register'); }}>
+                <Text style={styles.switchLink}>Register</Text>
+              </Pressable>
+            </View>
+          </ScrollView>
+        </KeyboardAvoidingView>
+      </View>
+    );
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // VIEW 3 — Registration Form
+  // ═══════════════════════════════════════════════════════════════════════════
+  if (currentView === 'register') {
+    return (
+      <View style={[styles.screen, { paddingTop: insets.top }]}>
+        {/* Back button */}
+        <Pressable
+          style={[styles.backBtn, { marginTop: 8 }]}
+          onPress={() => { setRegisterErrors({}); setView('landing'); }}
+          accessibilityLabel="Go back"
+        >
+          <ArrowLeft size={22} color={FixNearColors.darkNavy} strokeWidth={2} />
+        </Pressable>
+
+        <KeyboardAvoidingView
+          style={{ flex: 1 }}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        >
+          <ScrollView
+            contentContainerStyle={[styles.formContainer, { paddingBottom: insets.bottom + 24 }]}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
+            <Text style={styles.formTitle}>Create Account</Text>
+
+            <FormInput
+              icon={User}
+              placeholder="First Name"
+              value={registerForm.firstName}
+              onChangeText={(t) => setRegisterForm((f) => ({ ...f, firstName: t }))}
+              error={registerErrors.firstName}
+              autoCapitalize="words"
+            />
+
+            <FormInput
+              icon={User}
+              placeholder="Last Name"
+              value={registerForm.lastName}
+              onChangeText={(t) => setRegisterForm((f) => ({ ...f, lastName: t }))}
+              error={registerErrors.lastName}
+              autoCapitalize="words"
+            />
+
+            <FormInput
+              icon={Mail}
+              placeholder="Email address"
+              value={registerForm.email}
+              onChangeText={(t) => setRegisterForm((f) => ({ ...f, email: t }))}
+              error={registerErrors.email}
+              keyboardType="email-address"
+              autoCapitalize="none"
+            />
+
+            <FormInput
+              icon={Phone}
+              placeholder="Phone Number"
+              value={registerForm.phone}
+              onChangeText={(t) => setRegisterForm((f) => ({ ...f, phone: t }))}
+              error={registerErrors.phone}
+              keyboardType="phone-pad"
+              autoCapitalize="none"
+            />
+
+            <FormInput
+              icon={Lock}
+              placeholder="Password"
+              value={registerForm.password}
+              onChangeText={(t) => setRegisterForm((f) => ({ ...f, password: t }))}
+              error={registerErrors.password}
+              secureTextEntry={!showRegPassword}
+              autoCapitalize="none"
+              rightElement={
+                <Pressable onPress={() => setShowRegPassword((v) => !v)} hitSlop={8}>
+                  {showRegPassword ? (
+                    <EyeOff size={18} color={FixNearColors.secondaryText} strokeWidth={2} />
+                  ) : (
+                    <Eye size={18} color={FixNearColors.secondaryText} strokeWidth={2} />
+                  )}
+                </Pressable>
+              }
+            />
+
+            <FormInput
+              icon={Lock}
+              placeholder="Confirm Password"
+              value={registerForm.confirmPassword}
+              onChangeText={(t) => setRegisterForm((f) => ({ ...f, confirmPassword: t }))}
+              error={registerErrors.confirmPassword}
+              secureTextEntry={!showRegConfirm}
+              autoCapitalize="none"
+              rightElement={
+                <Pressable onPress={() => setShowRegConfirm((v) => !v)} hitSlop={8}>
+                  {showRegConfirm ? (
+                    <EyeOff size={18} color={FixNearColors.secondaryText} strokeWidth={2} />
+                  ) : (
+                    <Eye size={18} color={FixNearColors.secondaryText} strokeWidth={2} />
+                  )}
+                </Pressable>
+              }
+            />
+
+            {/* Account type selector */}
+            <Text style={styles.selectorLabel}>Account Type</Text>
+            <View style={styles.accountTypeRow}>
+              {(['Customer', 'Service Provider'] as const).map((type) => (
+                <Pressable
+                  key={type}
+                  style={[
+                    styles.accountTypeBtn,
+                    registerForm.accountType === type && styles.accountTypeBtnActive,
+                  ]}
+                  onPress={() => setRegisterForm((f) => ({ ...f, accountType: type }))}
+                  accessibilityLabel={type}
+                  accessibilityState={{ selected: registerForm.accountType === type }}
+                >
+                  <Text
+                    style={[
+                      styles.accountTypeBtnText,
+                      registerForm.accountType === type && styles.accountTypeBtnTextActive,
+                    ]}
+                  >
+                    {type}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+
+            {/* Provider-specific details */}
+            {registerForm.accountType === 'Service Provider' && (
+              <View style={{ marginTop: 8, gap: 4 }}>
+                <Text style={styles.selectorLabel}>Business Details</Text>
+                <FormInput
+                  icon={Building}
+                  placeholder="Business / Trade Name (Optional)"
+                  value={registerForm.businessName || ''}
+                  onChangeText={(t) => setRegisterForm((f) => ({ ...f, businessName: t }))}
+                  autoCapitalize="words"
+                />
+                <FormInput
+                  icon={MapPin}
+                  placeholder="Service Area (e.g. Downtown, Makati, BGC)"
+                  value={registerForm.serviceArea || ''}
+                  onChangeText={(t) => setRegisterForm((f) => ({ ...f, serviceArea: t }))}
+                  autoCapitalize="words"
+                />
+                <FormInput
+                  icon={Wrench}
+                  placeholder="Service description or specialty"
+                  value={registerForm.description || ''}
+                  onChangeText={(t) => setRegisterForm((f) => ({ ...f, description: t }))}
+                  autoCapitalize="sentences"
+                />
+              </View>
+            )}
+
+            <Pressable
+              style={({ pressed }) => [styles.primaryBtn, { marginTop: 16 }, pressed && styles.pressed]}
+              onPress={handleRegister}
+              disabled={isLoading}
+              accessibilityLabel="Create Account"
+            >
+              {isLoading ? (
+                <ActivityIndicator color={FixNearColors.white} size="small" />
+              ) : (
+                <Text style={styles.primaryBtnText}>Create Account</Text>
+              )}
+            </Pressable>
+
+            <View style={styles.switchRow}>
+              <Text style={styles.switchText}>Already have an account? </Text>
+              <Pressable onPress={() => { setRegisterErrors({}); setView('login'); }}>
+                <Text style={styles.switchLink}>Login</Text>
+              </Pressable>
+            </View>
+          </ScrollView>
+        </KeyboardAvoidingView>
+      </View>
+    );
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // VIEW 5 — Forgot Password Form
+  // ═══════════════════════════════════════════════════════════════════════════
+  if (currentView === 'forgot-password') {
+    return (
+      <View style={[styles.screen, { paddingTop: insets.top }]}>
+        <Pressable
+          style={[styles.backBtn, { marginTop: 8 }]}
+          onPress={() => { setForgotError(undefined); setView('login'); }}
+          accessibilityLabel="Go back"
+        >
+          <ArrowLeft size={22} color={FixNearColors.darkNavy} strokeWidth={2} />
+        </Pressable>
+
+        <KeyboardAvoidingView
+          style={{ flex: 1 }}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        >
+          <ScrollView
+            contentContainerStyle={[styles.formContainer, { paddingBottom: insets.bottom + 24 }]}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
+            <Text style={styles.formTitle}>Reset Password</Text>
+            <Text style={styles.formSubtitle}>
+              Enter your registered email address and we will send you a password reset link.
+            </Text>
+
+            {forgotSuccess ? (
+              <View style={styles.successBox}>
+                <CheckCircle size={36} color="#16A34A" />
+                <Text style={styles.successTitle}>Instructions Sent!</Text>
+                <Text style={styles.successDesc}>
+                  Please check your email inbox for password reset instructions.
+                </Text>
+                <Pressable
+                  style={[styles.primaryBtn, { marginTop: 16 }]}
+                  onPress={() => setView('login')}
+                >
+                  <Text style={styles.primaryBtnText}>Return to Login</Text>
+                </Pressable>
+              </View>
+            ) : (
+              <>
+                <FormInput
+                  icon={Mail}
+                  placeholder="Email address"
+                  value={forgotEmail}
+                  onChangeText={setForgotEmail}
+                  error={forgotError}
+                  keyboardType="email-address"
+                  autoCapitalize="none"
+                />
+
+                <Pressable
+                  style={({ pressed }) => [styles.primaryBtn, { marginTop: 8 }, pressed && styles.pressed]}
+                  onPress={handleForgotPassword}
+                  disabled={isLoading}
+                >
+                  {isLoading ? (
+                    <ActivityIndicator color={FixNearColors.white} size="small" />
+                  ) : (
+                    <Text style={styles.primaryBtnText}>Send Reset Link</Text>
+                  )}
+                </Pressable>
+
+                <View style={styles.switchRow}>
+                  <Text style={styles.switchText}>Remembered your password? </Text>
+                  <Pressable onPress={() => setView('login')}>
+                    <Text style={styles.switchLink}>Login</Text>
+                  </Pressable>
+                </View>
+              </>
+            )}
+          </ScrollView>
+        </KeyboardAvoidingView>
+      </View>
+    );
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // VIEW 4 — Logged-In Profile & Provider Dashboard
+  // ═══════════════════════════════════════════════════════════════════════════
+  const handleAcceptRequest = (reqId: string) => {
+    setIncomingRequests((prev) =>
+      prev.map((r) => (r.id === reqId ? { ...r, status: 'accepted' } : r))
+    );
+    Alert.alert('Accepted', 'Booking request accepted and added to your schedule.');
+  };
+
+  const handleRejectRequest = (reqId: string) => {
+    setIncomingRequests((prev) => prev.filter((r) => r.id !== reqId));
+    Alert.alert('Declined', 'Booking request was declined.');
+  };
+
+  const handleAddCustomService = () => {
+    if (!newSrvTitle.trim() || !newSrvPrice.trim()) {
+      Alert.alert('Required', 'Please enter service title and price');
+      return;
+    }
+    setCustomServices((prev) => [
+      ...prev,
+      { id: `s-${Date.now()}`, title: newSrvTitle.trim(), price: newSrvPrice.trim() },
+    ]);
+    setNewSrvTitle('');
+    setNewSrvPrice('');
+    setShowAddServiceModal(false);
+    Alert.alert('Service Added', 'Your new service is now visible to customers.');
+  };
+
+  const handleUploadAvatar = async () => {
+    const uri = await pickImageFromDevice();
+    if (!uri) return;
+    setIsUploadingAvatar(true);
+    const res = await uploadImageToSupabase(uri, 'avatars', profile?.id || 'user');
+    setIsUploadingAvatar(false);
+
+    if (res.error || !res.url) {
+      Alert.alert('Upload Failed', res.error || 'Could not upload profile picture.');
+      return;
+    }
+
+    const updateRes = await updateProfile({ avatar_url: res.url });
+    if (updateRes.error) {
+      Alert.alert('Save Failed', updateRes.error);
+    } else {
+      Alert.alert('Updated', 'Your profile picture has been updated.');
+    }
+  };
+
+  const handleSaveProfile = async () => {
+    const parts = editName.trim().split(' ');
+    const firstName = parts[0] || 'User';
+    const lastName = parts.slice(1).join(' ') || '';
+
+    if (profile) {
+      const { error } = await updateProfile({
+        first_name: firstName,
+        last_name: lastName,
+        phone: editPhone.trim() || null,
+      });
+      if (error) {
+        Alert.alert('Update Failed', error);
+        return;
+      }
+    }
+    setShowEditProfileModal(false);
+    Alert.alert('Profile Saved', 'Your contact information was updated successfully.');
+  };
+
+  const isProviderMode = activeAccountType === 'Service Provider';
+
+  const menuItems = [
+    {
+      icon: Calendar,
+      label: 'My Bookings',
+      action: () => router.push('/bookings'),
+    },
+    {
+      icon: Heart,
+      label: 'Favorite Professionals',
+      action: () => setShowFavoritesModal(true),
+    },
+    {
+      icon: User,
+      label: 'Personal Information',
+      action: () => setShowEditProfileModal(true),
+    },
+    {
+      icon: Settings,
+      label: 'Settings',
+      action: () => setShowSettingsModal(true),
+    },
+    {
+      icon: HelpCircle,
+      label: 'Help & Support',
+      action: () => setShowSupportModal(true),
+    },
+  ];
+
+  return (
+    <View style={[styles.screen, { paddingTop: insets.top }]}>
+      <ScrollView
+        contentContainerStyle={{ paddingBottom: 110 }}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* Header */}
+        <View style={styles.profileHeader}>
+          {/* Avatar with upload trigger */}
+          <Pressable
+            onPress={handleUploadAvatar}
+            style={{ position: 'relative', marginBottom: 10 }}
+            accessibilityLabel="Change profile picture"
+          >
+            <UserAvatar
+              url={profile?.avatar_url}
+              initials={user?.initials ?? '?'}
+              name={editName}
+              size={84}
+              backgroundColor={user?.avatarColor ?? FixNearColors.primary}
+            />
+            <View
+              style={{
+                position: 'absolute',
+                bottom: 0,
+                right: 0,
+                backgroundColor: FixNearColors.primary,
+                width: 28,
+                height: 28,
+                borderRadius: 14,
+                justifyContent: 'center',
+                alignItems: 'center',
+                borderWidth: 2,
+                borderColor: FixNearColors.white,
+              }}
+            >
+              {isUploadingAvatar ? (
+                <ActivityIndicator size="small" color={FixNearColors.white} />
+              ) : (
+                <Camera size={14} color={FixNearColors.white} />
+              )}
+            </View>
+          </Pressable>
+
+          <Text style={styles.profileName}>{editName}</Text>
+          <Text style={styles.profileEmail}>{user?.email ?? ''}</Text>
+          <Text style={styles.profilePhone}>{editPhone}</Text>
+
+          {/* Account type & Role switch pill */}
+          <View style={styles.badgeRow}>
+            <Pressable
+              onPress={() =>
+                setActiveAccountType((prev) =>
+                  prev === 'Customer' ? 'Service Provider' : 'Customer'
+                )
+              }
+              style={[
+                styles.badgeContainer,
+                { backgroundColor: isProviderMode ? '#EFF6FF' : '#F1F5F9' },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.badgeText,
+                  { color: isProviderMode ? FixNearColors.primary : FixNearColors.darkNavy },
+                ]}
+              >
+                Role: {activeAccountType} (Tap to Switch)
+              </Text>
+            </Pressable>
+
+            <View style={[styles.badgeContainer, { backgroundColor: isConfigured ? '#ECFDF5' : '#FEF3C7' }]}>
+              <Text style={[styles.badgeText, { color: isConfigured ? '#059669' : '#D97706' }]}>
+                {isConfigured ? '● Supabase Connected' : '○ Local Demo'}
+              </Text>
+            </View>
+          </View>
+
+          {/* Edit Profile Button */}
+          <Pressable
+            onPress={() => setShowEditProfileModal(true)}
+            style={({ pressed }) => [styles.editProfileBtn, pressed && styles.pressed]}
+            accessibilityLabel="Edit Profile"
+          >
+            <Text style={styles.editProfileText}>Edit Profile</Text>
+          </Pressable>
+
+          {/* Authorized Admin Dashboard Shortcut */}
+          {profile?.account_type === 'Administrator' && (
+            <Pressable
+              onPress={() => router.push('/admin')}
+              style={({ pressed }) => [
+                styles.editProfileBtn,
+                {
+                  marginTop: 8,
+                  backgroundColor: FixNearColors.darkNavy,
+                  borderColor: FixNearColors.darkNavy,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 6,
+                },
+                pressed && styles.pressed,
+              ]}
+              accessibilityLabel="Open Admin Dashboard"
+            >
+              <Shield size={14} color={FixNearColors.white} />
+              <Text style={[styles.editProfileText, { color: FixNearColors.white }]}>
+                Open Admin Dashboard
+              </Text>
+            </Pressable>
+          )}
+        </View>
+
+        {/* ─────────────────────────────────────────────────────────────
+            PROVIDER DASHBOARD (Displayed when role is Service Provider)
+            ───────────────────────────────────────────────────────────── */}
+        {isProviderMode && (
+          <View style={styles.providerDashboardBox}>
+            <View style={styles.dashboardHeader}>
+              <View>
+                <Text style={styles.dashTitle}>Provider Dashboard</Text>
+                <Text style={styles.dashSub}>Manage jobs, availability & earnings</Text>
+              </View>
+              {/* Availability Toggle */}
+              <Pressable
+                onPress={() => setProviderAvailable((prev) => !prev)}
+                style={[
+                  styles.availToggleBtn,
+                  providerAvailable ? styles.availToggleNow : styles.availToggleBusy,
+                ]}
+              >
+                <View
+                  style={[
+                    styles.availDot,
+                    {
+                      backgroundColor: providerAvailable
+                        ? FixNearColors.successGreen
+                        : '#DC2626',
+                    },
+                  ]}
+                />
+                <Text style={styles.availToggleText}>
+                  {providerAvailable ? 'Available Now' : 'Busy'}
+                </Text>
+              </Pressable>
+            </View>
+
+            {/* Metrics Overview Grid */}
+            <View style={styles.metricsGrid}>
+              <View style={styles.metricCard}>
+                <Text style={styles.metricVal}>24</Text>
+                <Text style={styles.metricLabel}>Total Requests</Text>
+              </View>
+              <View style={styles.metricCard}>
+                <Text style={[styles.metricVal, { color: '#D97706' }]}>3</Text>
+                <Text style={styles.metricLabel}>Pending</Text>
+              </View>
+              <View style={styles.metricCard}>
+                <Text style={[styles.metricVal, { color: FixNearColors.successGreen }]}>19</Text>
+                <Text style={styles.metricLabel}>Completed</Text>
+              </View>
+              <View style={styles.metricCard}>
+                <Text style={[styles.metricVal, { color: FixNearColors.primary }]}>$3,420</Text>
+                <Text style={styles.metricLabel}>Earnings (Mo)</Text>
+              </View>
+            </View>
+
+            {/* Incoming Requests Manager */}
+            <View style={styles.dashSection}>
+              <Text style={styles.dashSectionHeading}>
+                Incoming Service Requests ({incomingRequests.length})
+              </Text>
+              {incomingRequests.length === 0 ? (
+                <Text style={styles.emptyNote}>No pending requests right now.</Text>
+              ) : (
+                incomingRequests.map((req) => (
+                  <View key={req.id} style={styles.incomingReqCard}>
+                    <View style={styles.incomingTop}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.incomingCustomer}>{req.customer}</Text>
+                        <Text style={styles.incomingService}>{req.service}</Text>
+                        <Text style={styles.incomingMeta}>
+                          {req.time} • {req.address}
+                        </Text>
+                      </View>
+                      <Text style={styles.incomingPrice}>{req.price}</Text>
+                    </View>
+
+                    {req.status === 'accepted' ? (
+                      <View style={styles.acceptedPill}>
+                        <CheckCircle size={14} color={FixNearColors.successGreen} />
+                        <Text style={styles.acceptedPillText}>Accepted • In Schedule</Text>
+                      </View>
+                    ) : (
+                      <View style={styles.reqActionRow}>
+                        <Pressable
+                          onPress={() => handleRejectRequest(req.id)}
+                          style={styles.declineReqBtn}
+                        >
+                          <Text style={styles.declineReqText}>Decline</Text>
+                        </Pressable>
+                        <Pressable
+                          onPress={() => handleAcceptRequest(req.id)}
+                          style={styles.acceptReqBtn}
+                        >
+                          <Text style={styles.acceptReqText}>Accept Booking</Text>
+                        </Pressable>
+                      </View>
+                    )}
+                  </View>
+                ))
+              )}
+            </View>
+
+            {/* Manage Services & Pricing */}
+            <View style={styles.dashSection}>
+              <View style={styles.dashSectionHeaderRow}>
+                <Text style={styles.dashSectionHeading}>My Published Services</Text>
+                <Pressable
+                  onPress={() => setShowAddServiceModal(true)}
+                  style={styles.addServiceSmallBtn}
+                >
+                  <Text style={styles.addServiceSmallText}>+ Add Service</Text>
+                </Pressable>
+              </View>
+
+              <View style={styles.servicesManageList}>
+                {customServices.map((srv) => (
+                  <View key={srv.id} style={styles.serviceManageRow}>
+                    <Text style={styles.srvManageTitle}>{srv.title}</Text>
+                    <Text style={styles.srvManagePrice}>{srv.price}</Text>
+                  </View>
+                ))}
+              </View>
+            </View>
+          </View>
+        )}
+
+        {/* ─────────────────────────────────────────────────────────────
+            CUSTOMER MENU
+            ───────────────────────────────────────────────────────────── */}
+        <View style={styles.menuCard}>
+          {menuItems.map((item, idx) => {
+            const IconComponent = item.icon;
+            const isLast = idx === menuItems.length - 1;
+            return (
+              <Pressable
+                key={item.label}
+                style={({ pressed }) => [
+                  styles.menuItem,
+                  !isLast && styles.menuItemBorder,
+                  pressed && styles.pressed,
+                ]}
+                onPress={item.action}
+                accessibilityLabel={item.label}
+              >
+                <View style={styles.menuIconWrap}>
+                  <IconComponent size={20} color={FixNearColors.primary} strokeWidth={2} />
+                </View>
+                <Text style={styles.menuLabel}>{item.label}</Text>
+                <ChevronRight size={18} color={FixNearColors.secondaryText} strokeWidth={2} />
+              </Pressable>
+            );
+          })}
+        </View>
+
+        {/* Logout */}
+        <Pressable
+          style={({ pressed }) => [styles.logoutBtn, pressed && styles.pressed]}
+          onPress={handleLogout}
+          accessibilityLabel="Log Out"
+        >
+          <LogOut size={18} color="#DC2626" strokeWidth={2} />
+          <Text style={styles.logoutText}>Log Out</Text>
+        </Pressable>
+      </ScrollView>
+
+      {/* Edit Profile Modal */}
+      <Modal
+        visible={showEditProfileModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowEditProfileModal(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Edit Profile</Text>
+              <Pressable onPress={() => setShowEditProfileModal(false)}>
+                <X size={20} color={FixNearColors.darkNavy} />
+              </Pressable>
+            </View>
+
+            <View style={styles.inputGroup}>
+              <Text style={styles.inputLabel}>Full Name</Text>
+              <TextInput
+                style={styles.textInputFull}
+                value={editName}
+                onChangeText={setEditName}
+                placeholder="Enter full name"
+              />
+            </View>
+
+            <View style={styles.inputGroup}>
+              <Text style={styles.inputLabel}>Phone Number</Text>
+              <TextInput
+                style={styles.textInputFull}
+                value={editPhone}
+                onChangeText={setEditPhone}
+                placeholder="Enter phone number"
+                keyboardType="phone-pad"
+              />
+            </View>
+
+            <Pressable onPress={handleSaveProfile} style={styles.saveProfileBtn}>
+              <Text style={styles.saveProfileText}>Save Changes</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Favorites Modal */}
+      <Modal
+        visible={showFavoritesModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowFavoritesModal(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Saved Professionals</Text>
+              <Pressable onPress={() => setShowFavoritesModal(false)}>
+                <X size={20} color={FixNearColors.darkNavy} />
+              </Pressable>
+            </View>
+
+            <ScrollView style={{ maxHeight: 280 }} showsVerticalScrollIndicator={false}>
+              {['Marcus Vance • Master HVAC & Plumbing', 'David Chen • Motorcycle Specialist', 'Carlos Mendez • Kitchen Plumbing Pro'].map(
+                (fav, i) => (
+                  <View key={i} style={styles.favItemRow}>
+                    <Heart size={16} color="#EF4444" fill="#EF4444" />
+                    <Text style={styles.favItemText} numberOfLines={1}>
+                      {fav}
+                    </Text>
+                    <Pressable
+                      onPress={() => {
+                        setShowFavoritesModal(false);
+                        router.push({
+                          pathname: '/providers/[id]',
+                          params: { id: `p-${i + 1}` },
+                        });
+                      }}
+                      style={styles.favViewBtn}
+                    >
+                      <Text style={styles.favViewText}>View</Text>
+                    </Pressable>
+                  </View>
+                )
+              )}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Settings Modal */}
+      <Modal
+        visible={showSettingsModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowSettingsModal(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>App Settings</Text>
+              <Pressable onPress={() => setShowSettingsModal(false)}>
+                <X size={20} color={FixNearColors.darkNavy} />
+              </Pressable>
+            </View>
+
+            <View style={styles.settingsRow}>
+              <Text style={styles.settingsText}>Push Notifications</Text>
+              <Text style={styles.settingsSub}>Enabled (Booking alerts & chat)</Text>
+            </View>
+            <View style={styles.settingsRow}>
+              <Text style={styles.settingsText}>Language</Text>
+              <Text style={styles.settingsSub}>English (US)</Text>
+            </View>
+            <View style={styles.settingsRow}>
+              <Text style={styles.settingsText}>App Version</Text>
+              <Text style={styles.settingsSub}>FixNear v1.0.0 (Expo SDK 58)</Text>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Help & Support Modal */}
+      <Modal
+        visible={showSupportModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowSupportModal(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Help & Support</Text>
+              <Pressable onPress={() => setShowSupportModal(false)}>
+                <X size={20} color={FixNearColors.darkNavy} />
+              </Pressable>
+            </View>
+
+            <Text style={styles.supportDesc}>
+              Need assistance with a booking or account? Our support team is here to help 24/7.
+            </Text>
+
+            <View style={styles.supportItem}>
+              <Text style={styles.supportItemLabel}>Email Support</Text>
+              <Text style={styles.supportItemVal}>support@fixnear.com</Text>
+            </View>
+
+            <View style={styles.supportItem}>
+              <Text style={styles.supportItemLabel}>Hotline</Text>
+              <Text style={styles.supportItemVal}>+1 (800) 555-FIXN (3496)</Text>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Add Service Modal */}
+      <Modal
+        visible={showAddServiceModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowAddServiceModal(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Add New Service</Text>
+              <Pressable onPress={() => setShowAddServiceModal(false)}>
+                <X size={20} color={FixNearColors.darkNavy} />
+              </Pressable>
+            </View>
+
+            <View style={styles.inputGroup}>
+              <Text style={styles.inputLabel}>Service Name *</Text>
+              <TextInput
+                style={styles.textInputFull}
+                value={newSrvTitle}
+                onChangeText={setNewSrvTitle}
+                placeholder="e.g. Brake Pad Replacement"
+              />
+            </View>
+
+            <View style={styles.inputGroup}>
+              <Text style={styles.inputLabel}>Price / Rate *</Text>
+              <TextInput
+                style={styles.textInputFull}
+                value={newSrvPrice}
+                onChangeText={setNewSrvPrice}
+                placeholder="e.g. $55 or $60/hr"
+              />
+            </View>
+
+            <Pressable onPress={handleAddCustomService} style={styles.saveProfileBtn}>
+              <Text style={styles.saveProfileText}>Publish Service</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+
+      <BottomNavigation />
+    </View>
+  );
+}
+
+// ─── Styles ───────────────────────────────────────────────────────────────────
+
+const styles = StyleSheet.create({
+  screen: {
+    flex: 1,
+    backgroundColor: FixNearColors.background,
+  },
+
+  // ── Landing ──
+  landingContainer: {
+    maxWidth: MaxContentWidth,
+    alignSelf: 'center',
+    width: '100%',
+    paddingHorizontal: 28,
+    paddingTop: 48,
+    alignItems: 'center',
+  },
+  logoBadge: {
+    width: 72,
+    height: 72,
+    borderRadius: 20,
+    backgroundColor: FixNearColors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 16,
+    shadowColor: FixNearColors.primary,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 6,
+  },
+  brandName: {
+    fontSize: 28,
+    fontWeight: '800',
+    color: FixNearColors.primary,
+    marginBottom: 24,
+  },
+  landingHeading: {
+    fontSize: 22,
+    fontWeight: '700',
+    color: FixNearColors.darkNavy,
+    textAlign: 'center',
+    marginBottom: 12,
+  },
+  landingDesc: {
+    fontSize: 15,
+    color: FixNearColors.secondaryText,
+    textAlign: 'center',
+    lineHeight: 22,
+    marginBottom: 36,
+  },
+  landingButtons: {
+    width: '100%',
+    gap: 12,
+    alignItems: 'center',
+  },
+
+  // ── Shared buttons ──
+  primaryBtn: {
+    backgroundColor: FixNearColors.primary,
+    borderRadius: 12,
+    paddingVertical: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: '100%',
+    minHeight: 50,
+  },
+  primaryBtnText: {
+    color: FixNearColors.white,
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  outlineBtn: {
+    borderWidth: 1.5,
+    borderColor: FixNearColors.primary,
+    borderRadius: 12,
+    paddingVertical: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: '100%',
+  },
+  outlineBtnText: {
+    color: FixNearColors.primary,
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  guestLink: {
+    marginTop: 4,
+    paddingVertical: 6,
+  },
+  guestText: {
+    color: FixNearColors.secondaryText,
+    fontSize: 14,
+  },
+  pressed: {
+    opacity: 0.75,
+  },
+
+  // ── Form shared ──
+  backBtn: {
+    marginLeft: 16,
+    padding: 8,
+    alignSelf: 'flex-start',
+  },
+  formContainer: {
+    maxWidth: MaxContentWidth,
+    alignSelf: 'center',
+    width: '100%',
+    paddingHorizontal: 24,
+    paddingTop: 24,
+  },
+  formTitle: {
+    fontSize: 24,
+    fontWeight: '800',
+    color: FixNearColors.darkNavy,
+    marginBottom: 6,
+  },
+  formSubtitle: {
+    fontSize: 14,
+    color: FixNearColors.secondaryText,
+    marginBottom: 28,
+  },
+
+  // ── Input ──
+  inputGroup: {
+    marginBottom: 16,
+  },
+  inputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: FixNearColors.white,
+    borderWidth: 1,
+    borderColor: FixNearColors.border,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    gap: 10,
+  },
+  inputRowError: {
+    borderColor: '#DC2626',
+  },
+  textInput: {
+    flex: 1,
+    fontSize: 15,
+    color: FixNearColors.darkNavy,
+    padding: 0,
+  },
+  errorText: {
+    color: '#DC2626',
+    fontSize: 12,
+    marginTop: 4,
+    marginLeft: 4,
+  },
+
+  // ── Account type selector ──
+  selectorLabel: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: FixNearColors.darkNavy,
+    marginBottom: 8,
+  },
+  accountTypeRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  accountTypeBtn: {
+    flex: 1,
+    paddingVertical: 12,
+    alignItems: 'center',
+    borderRadius: 10,
+    borderWidth: 1.5,
+    borderColor: FixNearColors.border,
+    backgroundColor: FixNearColors.white,
+  },
+  accountTypeBtnActive: {
+    borderColor: FixNearColors.primary,
+    backgroundColor: '#EFF6FF',
+  },
+  accountTypeBtnText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: FixNearColors.secondaryText,
+  },
+  accountTypeBtnTextActive: {
+    color: FixNearColors.primary,
+  },
+
+  // ── Switch link ──
+  switchRow: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    marginTop: 20,
+  },
+  switchText: {
+    color: FixNearColors.secondaryText,
+    fontSize: 14,
+  },
+  switchLink: {
+    color: FixNearColors.primary,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  forgotBtn: {
+    alignSelf: 'flex-end',
+    marginTop: -4,
+    marginBottom: 12,
+    paddingVertical: 4,
+  },
+  forgotText: {
+    color: FixNearColors.primary,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  successBox: {
+    alignItems: 'center',
+    backgroundColor: FixNearColors.white,
+    padding: 24,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: FixNearColors.border,
+    marginTop: 12,
+    gap: 8,
+  },
+  successTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: FixNearColors.darkNavy,
+  },
+  successDesc: {
+    fontSize: 14,
+    color: FixNearColors.secondaryText,
+    textAlign: 'center',
+    lineHeight: 20,
+  },
+
+  // ── Profile ──
+  profileHeader: {
+    alignItems: 'center',
+    paddingTop: 32,
+    paddingBottom: 24,
+    paddingHorizontal: 24,
+  },
+  avatar: {
+    width: 88,
+    height: 88,
+    borderRadius: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 14,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.12,
+    shadowRadius: 6,
+    elevation: 4,
+  },
+  avatarText: {
+    color: FixNearColors.white,
+    fontSize: 28,
+    fontWeight: '800',
+  },
+  profileName: {
+    fontSize: 22,
+    fontWeight: '800',
+    color: FixNearColors.darkNavy,
+    marginBottom: 4,
+  },
+  profileEmail: {
+    fontSize: 14,
+    color: FixNearColors.secondaryText,
+    marginBottom: 4,
+  },
+  profilePhone: {
+    fontSize: 13,
+    color: FixNearColors.secondaryText,
+    marginBottom: 10,
+  },
+  badgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 16,
+  },
+  badgeContainer: {
+    backgroundColor: '#EFF6FF',
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 20,
+  },
+  badgeText: {
+    color: FixNearColors.primary,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  editProfileBtn: {
+    borderWidth: 1.5,
+    borderColor: FixNearColors.primary,
+    borderRadius: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 28,
+  },
+  editProfileText: {
+    color: FixNearColors.primary,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+
+  // ── Menu ──
+  menuCard: {
+    marginHorizontal: 16,
+    backgroundColor: FixNearColors.white,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: FixNearColors.border,
+    overflow: 'hidden',
+    marginBottom: 16,
+  },
+  menuItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 16,
+    gap: 12,
+  },
+  menuItemBorder: {
+    borderBottomWidth: 1,
+    borderBottomColor: FixNearColors.border,
+  },
+  menuIconWrap: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: '#EFF6FF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  menuLabel: {
+    flex: 1,
+    fontSize: 15,
+    fontWeight: '500',
+    color: FixNearColors.darkNavy,
+  },
+
+  // ── Logout ──
+  logoutBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginHorizontal: 16,
+    backgroundColor: FixNearColors.white,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#FEE2E2',
+    paddingVertical: 14,
+    gap: 8,
+  },
+  logoutText: {
+    color: '#DC2626',
+    fontSize: 15,
+    fontWeight: '700',
+  },
+
+  // ── Provider Dashboard Styles ──
+  providerDashboardBox: {
+    marginHorizontal: 16,
+    marginBottom: 16,
+    gap: 16,
+  },
+  dashboardHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    backgroundColor: FixNearColors.white,
+    padding: 16,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: FixNearColors.border,
+  },
+  dashTitle: {
+    fontSize: 17,
+    fontWeight: '800',
+    color: FixNearColors.darkNavy,
+  },
+  dashSub: {
+    fontSize: 12,
+    color: FixNearColors.secondaryText,
+    marginTop: 2,
+  },
+  availToggleBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 20,
+    borderWidth: 1,
+  },
+  availToggleNow: {
+    backgroundColor: '#ECFDF5',
+    borderColor: '#A7F3D0',
+  },
+  availToggleBusy: {
+    backgroundColor: '#FEF2F2',
+    borderColor: '#FECACA',
+  },
+  availDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  availToggleText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: FixNearColors.darkNavy,
+  },
+  metricsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+    justifyContent: 'space-between',
+  },
+  metricCard: {
+    width: '48%',
+    backgroundColor: FixNearColors.white,
+    padding: 14,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: FixNearColors.border,
+    gap: 4,
+  },
+  metricVal: {
+    fontSize: 22,
+    fontWeight: '900',
+    color: FixNearColors.darkNavy,
+  },
+  metricLabel: {
+    fontSize: 12,
+    color: FixNearColors.secondaryText,
+    fontWeight: '500',
+  },
+  dashSection: {
+    backgroundColor: FixNearColors.white,
+    padding: 16,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: FixNearColors.border,
+    gap: 12,
+  },
+  dashSectionHeading: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: FixNearColors.darkNavy,
+  },
+  dashSectionHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  addServiceSmallBtn: {
+    backgroundColor: FixNearColors.primaryMuted,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+  },
+  addServiceSmallText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: FixNearColors.primary,
+  },
+  emptyNote: {
+    fontSize: 13,
+    color: FixNearColors.secondaryText,
+    fontStyle: 'italic',
+  },
+  incomingReqCard: {
+    borderWidth: 1,
+    borderColor: FixNearColors.border,
+    borderRadius: 12,
+    padding: 12,
+    backgroundColor: FixNearColors.background,
+    gap: 10,
+  },
+  incomingTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+  },
+  incomingCustomer: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: FixNearColors.darkNavy,
+  },
+  incomingService: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: FixNearColors.primary,
+    marginTop: 2,
+  },
+  incomingMeta: {
+    fontSize: 11,
+    color: FixNearColors.secondaryText,
+    marginTop: 2,
+  },
+  incomingPrice: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: FixNearColors.darkNavy,
+  },
+  acceptedPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#ECFDF5',
+    padding: 8,
+    borderRadius: 8,
+    alignSelf: 'flex-start',
+  },
+  acceptedPillText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: FixNearColors.successGreen,
+  },
+  reqActionRow: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 8,
+  },
+  declineReqBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    backgroundColor: '#FEF2F2',
+  },
+  declineReqText: {
+    fontSize: 12,
+    color: '#DC2626',
+    fontWeight: '700',
+  },
+  acceptReqBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: FixNearColors.successGreen,
+  },
+  acceptReqText: {
+    fontSize: 12,
+    color: FixNearColors.white,
+    fontWeight: '700',
+  },
+  servicesManageList: {
+    gap: 8,
+  },
+  serviceManageRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: FixNearColors.border,
+  },
+  srvManageTitle: {
+    fontSize: 13,
+    color: FixNearColors.darkNavy,
+    fontWeight: '600',
+  },
+  srvManagePrice: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: FixNearColors.primary,
+  },
+
+  // ── Profile Modals ──
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.6)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+  },
+  modalContent: {
+    width: '100%',
+    maxWidth: 420,
+    backgroundColor: FixNearColors.white,
+    borderRadius: 20,
+    padding: 20,
+    gap: 14,
+    ...Platform.select({
+      web: { boxShadow: '0 10px 30px rgba(0,0,0,0.15)' },
+      default: { elevation: 6 },
+    }),
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  modalTitle: {
+    fontSize: 17,
+    fontWeight: '800',
+    color: FixNearColors.darkNavy,
+  },
+  inputLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: FixNearColors.darkNavy,
+    marginBottom: 4,
+  },
+  textInputFull: {
+    height: 44,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: FixNearColors.border,
+    paddingHorizontal: 12,
+    fontSize: 14,
+    color: FixNearColors.darkNavy,
+    backgroundColor: FixNearColors.background,
+  },
+  saveProfileBtn: {
+    backgroundColor: FixNearColors.primary,
+    paddingVertical: 12,
+    borderRadius: 12,
+    alignItems: 'center',
+    marginTop: 6,
+  },
+  saveProfileText: {
+    color: FixNearColors.white,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  favItemRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: FixNearColors.border,
+  },
+  favItemText: {
+    flex: 1,
+    fontSize: 13,
+    color: FixNearColors.darkNavy,
+  },
+  favViewBtn: {
+    backgroundColor: FixNearColors.primaryMuted,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 6,
+  },
+  favViewText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: FixNearColors.primary,
+  },
+  settingsRow: {
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: FixNearColors.border,
+  },
+  settingsText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: FixNearColors.darkNavy,
+  },
+  settingsSub: {
+    fontSize: 12,
+    color: FixNearColors.secondaryText,
+    marginTop: 2,
+  },
+  supportDesc: {
+    fontSize: 13,
+    color: FixNearColors.secondaryText,
+    lineHeight: 18,
+  },
+  supportItem: {
+    backgroundColor: FixNearColors.background,
+    padding: 12,
+    borderRadius: 10,
+    gap: 3,
+  },
+  supportItemLabel: {
+    fontSize: 11,
+    color: FixNearColors.secondaryText,
+    fontWeight: '600',
+  },
+  supportItemVal: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: FixNearColors.primary,
+  },
+});
