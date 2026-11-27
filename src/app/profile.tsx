@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -11,6 +11,7 @@ import {
   ActivityIndicator,
   Alert,
   Modal,
+  Linking,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
@@ -40,11 +41,12 @@ import { FixNearColors, MaxContentWidth } from '@/constants/theme';
 import { BottomNavigation } from '@/components/bottom-navigation';
 import { UserAvatar } from '@/components/ui/UserAvatar';
 import { pickImageFromDevice, uploadImageToSupabase } from '@/lib/storage';
+import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
-type ProfileView = 'landing' | 'login' | 'register' | 'forgot-password' | 'profile';
+type ProfileView = 'landing' | 'login' | 'register' | 'verify-email' | 'forgot-password' | 'profile';
 
 interface UserData {
   id?: string;
@@ -157,11 +159,21 @@ export default function ProfileScreen() {
     isConfigured,
     signIn,
     signUp,
+    resendVerificationEmail,
     resetPassword,
     updateProfile,
+    refreshProfile,
     signOut,
   } = useAuth();
   const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
+  const [pendingVerifyEmail, setPendingVerifyEmail] = useState('');
+  const [resendCooldown, setResendCooldown] = useState(0);
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = setTimeout(() => setResendCooldown((c) => c - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [resendCooldown]);
 
   // ── Top-level state ──
   const [view, setView] = useState<ProfileView>('landing');
@@ -224,6 +236,38 @@ export default function ProfileScreen() {
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [showSupportModal, setShowSupportModal] = useState(false);
   const [showAddServiceModal, setShowAddServiceModal] = useState(false);
+  const [newPasswordInput, setNewPasswordInput] = useState('');
+  const [isUpdatingPassword, setIsUpdatingPassword] = useState(false);
+
+  const handleRemoveAvatar = async () => {
+    const res = await updateProfile({ avatar_url: null });
+    if (res.error) {
+      Alert.alert('Remove Failed', res.error);
+    } else {
+      Alert.alert('Removed', 'Your profile picture has been removed.');
+    }
+  };
+
+  const handleChangePassword = async () => {
+    if (newPasswordInput.trim().length < 6) {
+      Alert.alert('Weak Password', 'Password must be at least 6 characters.');
+      return;
+    }
+    if (!isConfigured) {
+      Alert.alert('Demo Mode', 'Password change requires live Supabase configuration.');
+      return;
+    }
+    setIsUpdatingPassword(true);
+    const { error } = await supabase.auth.updateUser({ password: newPasswordInput.trim() });
+    setIsUpdatingPassword(false);
+    if (error) {
+      Alert.alert('Update Failed', error.message);
+      return;
+    }
+    setNewPasswordInput('');
+    setShowSettingsModal(false);
+    Alert.alert('Password Updated', 'Your password has been changed securely.');
+  };
 
   // Profile editable fields
   const [editName, setEditName] = useState(user?.name ?? 'Alex Johnson');
@@ -360,14 +404,13 @@ export default function ProfileScreen() {
       return;
     }
 
+    const submittedEmail = registerForm.email.trim();
     resetForms();
 
     if (needsConfirmation) {
-      Alert.alert(
-        'Account Created!',
-        'Your account has been registered in Supabase! If email confirmation is enabled, please check your inbox to confirm, then log in.',
-        [{ text: 'Go to Login', onPress: () => setView('login') }]
-      );
+      setPendingVerifyEmail(submittedEmail);
+      setResendCooldown(60);
+      setView('verify-email');
     } else {
       setView('profile');
     }
@@ -724,6 +767,97 @@ export default function ProfileScreen() {
   }
 
   // ═══════════════════════════════════════════════════════════════════════════
+  // VIEW 4B — Verify Email Screen
+  // ═══════════════════════════════════════════════════════════════════════════
+  if (currentView === 'verify-email') {
+    const handleResend = async () => {
+      if (resendCooldown > 0 || !pendingVerifyEmail) return;
+      setIsSubmitting(true);
+      const { error } = await resendVerificationEmail(pendingVerifyEmail);
+      setIsSubmitting(false);
+      if (error) {
+        Alert.alert('Resend Failed', error);
+      } else {
+        setResendCooldown(60);
+        Alert.alert('Email Sent', 'A new verification link has been sent to your inbox.');
+      }
+    };
+
+    const handleCheckVerification = async () => {
+      setIsSubmitting(true);
+      const { data } = await supabase.auth.getSession();
+      if (data.session?.user) {
+        await refreshProfile();
+        setIsSubmitting(false);
+        setView('profile');
+      } else {
+        setIsSubmitting(false);
+        Alert.alert(
+          'Not Verified Yet',
+          'Please click the verification link sent to your email, then tap Sign In.'
+        );
+      }
+    };
+
+    return (
+      <View style={[styles.screen, { paddingTop: insets.top }]}>
+        <Pressable
+          style={[styles.backBtn, { marginTop: 8 }]}
+          onPress={() => setView('login')}
+          accessibilityLabel="Go back to login"
+        >
+          <ArrowLeft size={22} color={FixNearColors.darkNavy} strokeWidth={2} />
+        </Pressable>
+
+        <ScrollView
+          contentContainerStyle={[styles.formContainer, { paddingBottom: insets.bottom + 24 }]}
+          showsVerticalScrollIndicator={false}
+        >
+          <View style={styles.successBox}>
+            <Mail size={40} color={FixNearColors.primary} />
+            <Text style={styles.successTitle}>Verify Your Email</Text>
+            <Text style={styles.successDesc}>
+              We sent a verification link to {pendingVerifyEmail || 'your email'}. Open the link
+              in your inbox to activate your FixNear account.
+            </Text>
+
+            <Pressable
+              style={[styles.primaryBtn, { marginTop: 16, width: '100%' }]}
+              onPress={() => Linking.openURL('mailto:')}
+            >
+              <Text style={styles.primaryBtnText}>Open Email App</Text>
+            </Pressable>
+
+            <Pressable
+              style={[styles.outlineBtn, { marginTop: 10, width: '100%' }]}
+              onPress={handleCheckVerification}
+              disabled={isLoading}
+            >
+              <Text style={styles.outlineBtnText}>I&apos;ve Verified — Check Status</Text>
+            </Pressable>
+
+            <Pressable
+              style={{ marginTop: 14 }}
+              onPress={handleResend}
+              disabled={resendCooldown > 0 || isLoading}
+            >
+              <Text style={styles.switchLink}>
+                {resendCooldown > 0
+                  ? `Resend verification email in ${resendCooldown}s`
+                  : 'Resend Verification Email'}
+              </Text>
+            </Pressable>
+
+            <Pressable style={{ marginTop: 14 }} onPress={() => setView('login')}>
+              <Text style={styles.switchText}>Back to Sign In</Text>
+            </Pressable>
+          </View>
+        </ScrollView>
+      </View>
+    );
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════
   // VIEW 5 — Forgot Password Form
   // ═══════════════════════════════════════════════════════════════════════════
   if (currentView === 'forgot-password') {
@@ -981,14 +1115,32 @@ export default function ProfileScreen() {
             </View>
           </View>
 
-          {/* Edit Profile Button */}
-          <Pressable
-            onPress={() => setShowEditProfileModal(true)}
-            style={({ pressed }) => [styles.editProfileBtn, pressed && styles.pressed]}
-            accessibilityLabel="Edit Profile"
-          >
-            <Text style={styles.editProfileText}>Edit Profile</Text>
-          </Pressable>
+          {/* Edit Profile & Remove Photo Buttons */}
+          <View style={{ flexDirection: 'row', gap: 10 }}>
+            <Pressable
+              onPress={() => setShowEditProfileModal(true)}
+              style={({ pressed }) => [styles.editProfileBtn, pressed && styles.pressed]}
+              accessibilityLabel="Edit Profile"
+            >
+              <Text style={styles.editProfileText}>Edit Profile</Text>
+            </Pressable>
+
+            {profile?.avatar_url ? (
+              <Pressable
+                onPress={handleRemoveAvatar}
+                style={({ pressed }) => [
+                  styles.editProfileBtn,
+                  { borderColor: '#FECACA', backgroundColor: '#FEF2F2' },
+                  pressed && styles.pressed,
+                ]}
+                accessibilityLabel="Remove profile picture"
+              >
+                <Text style={[styles.editProfileText, { color: '#DC2626' }]}>
+                  Remove Photo
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
 
           {/* Authorized Admin Dashboard Shortcut */}
           {profile?.account_type === 'Administrator' && (
@@ -1295,6 +1447,27 @@ export default function ProfileScreen() {
             <View style={styles.settingsRow}>
               <Text style={styles.settingsText}>App Version</Text>
               <Text style={styles.settingsSub}>FixNear v1.0.0 (Expo SDK 58)</Text>
+            </View>
+
+            <View style={[styles.inputGroup, { marginTop: 6 }]}>
+              <Text style={styles.inputLabel}>Change Password</Text>
+              <TextInput
+                style={styles.textInputFull}
+                value={newPasswordInput}
+                onChangeText={setNewPasswordInput}
+                placeholder="New password (min 6 characters)"
+                secureTextEntry
+                autoCapitalize="none"
+              />
+              <Pressable
+                onPress={handleChangePassword}
+                disabled={isUpdatingPassword}
+                style={[styles.saveProfileBtn, { marginTop: 8 }]}
+              >
+                <Text style={styles.saveProfileText}>
+                  {isUpdatingPassword ? 'Updating...' : 'Update Password'}
+                </Text>
+              </Pressable>
             </View>
           </View>
         </View>

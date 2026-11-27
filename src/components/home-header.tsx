@@ -10,9 +10,11 @@ import {
   Platform,
 } from 'react-native';
 import { Wrench, Bell, MapPin, ChevronDown, Heart, X, Check } from 'lucide-react-native';
-import { router } from 'expo-router';
+import { router, RelativePathString } from 'expo-router';
 
 import { FixNearColors } from '@/constants/theme';
+import { useAuth } from '@/hooks/useAuth';
+import { UserAvatar } from '@/components/ui/UserAvatar';
 
 interface HomeHeaderProps {
   onNotificationPress?: () => void;
@@ -34,10 +36,11 @@ export function HomeHeader({
   selectedLocation: externalLocation,
   onLocationChange,
 }: HomeHeaderProps) {
+  const { profile } = useAuth();
   const [location, setLocation] = useState(externalLocation || 'Downtown, Metro');
   const [modalVisible, setModalVisible] = useState(false);
   const [customInput, setCustomInput] = useState('');
-  const [unreadNotifications, setUnreadNotifications] = useState(2);
+  const [unreadNotifications] = useState(2);
   const [showNotificationsModal, setShowNotificationsModal] = useState(false);
 
   const handleSelectLocation = (loc: string) => {
@@ -54,11 +57,10 @@ export function HomeHeader({
   };
 
   const handleNotificationsClick = () => {
-    setUnreadNotifications(0);
     if (onNotificationPress) {
       onNotificationPress();
     } else {
-      setShowNotificationsModal(true);
+      router.push('/notifications' as RelativePathString);
     }
   };
 
@@ -71,12 +73,14 @@ export function HomeHeader({
             <Wrench size={20} color={FixNearColors.white} strokeWidth={2.4} />
           </View>
           <View>
-            <Text style={styles.brandTitle}>FixNear</Text>
+            <Text style={styles.brandTitle}>
+              {profile?.first_name ? `Hi, ${profile.first_name}!` : 'FixNear'}
+            </Text>
             <Text style={styles.brandTagline}>Find Help. Fix Problems.</Text>
           </View>
         </View>
 
-        {/* Right Icon Actions: Favorites & Notifications */}
+        {/* Right Icon Actions: Favorites, Notifications & Profile Avatar */}
         <View style={styles.actionsContainer}>
           <Pressable
             accessibilityLabel="Saved services and favorites"
@@ -93,6 +97,20 @@ export function HomeHeader({
             style={({ pressed }) => [styles.actionButton, pressed && styles.buttonPressed]}>
             <Bell size={19} color={FixNearColors.darkNavy} strokeWidth={2} />
             {unreadNotifications > 0 && <View style={styles.unreadBadge} />}
+          </Pressable>
+
+          <Pressable
+            accessibilityLabel="Open profile"
+            accessibilityRole="button"
+            onPress={() => router.push('/profile')}
+            style={({ pressed }) => [pressed && styles.buttonPressed]}>
+            <UserAvatar
+              url={profile?.avatar_url}
+              name={profile ? `${profile.first_name} ${profile.last_name}` : undefined}
+              initials={profile ? `${profile.first_name?.[0] || ''}${profile.last_name?.[0] || ''}`.toUpperCase() : 'FN'}
+              size={38}
+              backgroundColor={FixNearColors.primary}
+            />
           </Pressable>
         </View>
       </View>

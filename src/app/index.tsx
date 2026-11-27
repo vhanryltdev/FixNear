@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, Pressable } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Pressable, RefreshControl } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { router } from 'expo-router';
+import { router, RelativePathString } from 'expo-router';
 import { Sparkles, ChevronRight } from 'lucide-react-native';
 
 import { FixNearColors, MaxContentWidth } from '@/constants/theme';
@@ -22,6 +22,12 @@ export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedLocation, setSelectedLocation] = useState('Downtown, Metro');
+  const [refreshing, setRefreshing] = useState(false);
+
+  const handleRefresh = () => {
+    setRefreshing(true);
+    setTimeout(() => setRefreshing(false), 600);
+  };
 
   const handleSearchSubmit = () => {
     router.push({
@@ -32,8 +38,20 @@ export default function HomeScreen() {
 
   const handleBookService = (service: RecommendedService) => {
     router.push({
-      pathname: '/services/[id]',
-      params: { id: service.category },
+      pathname: '/book' as RelativePathString,
+      params: {
+        serviceId: service.id,
+        serviceName: service.name,
+        category: service.category,
+        price: service.startingPrice,
+        imageUrl: service.imageUrl,
+        providerId: service.providerId,
+        providerName: service.providerName,
+        providerAvatarUrl: service.providerAvatarUrl || '',
+        rating: String(service.rating),
+        reviewCount: String(service.reviewCount),
+        duration: service.duration,
+      },
     });
   };
 
@@ -55,6 +73,13 @@ export default function HomeScreen() {
             paddingBottom: 110, // Comfortable clearance for BottomNavigation
           },
         ]}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={handleRefresh}
+            tintColor={FixNearColors.primary}
+          />
+        }
         showsVerticalScrollIndicator={false}>
         <View style={styles.centerWrapper}>
           {/* Section A: Location Header */}

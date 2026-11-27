@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useState, ReactNode } from 'react';
 import { Session, User } from '@supabase/supabase-js';
+import * as Linking from 'expo-linking';
 import { supabase, isSupabaseConfigured } from '@/lib/supabase';
 import { Profile, ProviderDetail, AccountType } from '@/types/database';
 
@@ -32,6 +33,7 @@ interface AuthContextType {
   isConfigured: boolean;
   signIn: (email: string, password: string) => Promise<{ error: string | null }>;
   signUp: (params: SignUpParams) => Promise<{ error: string | null; needsConfirmation?: boolean }>;
+  resendVerificationEmail: (email: string) => Promise<{ error: string | null }>;
   resetPassword: (email: string) => Promise<{ error: string | null }>;
   updateProfile: (updates: UpdateProfileParams) => Promise<{ error: string | null }>;
   signOut: () => Promise<void>;
@@ -216,11 +218,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
 
     try {
-      // 1. Create auth user in Supabase
+      // 1. Create auth user in Supabase with deep-link redirect
+      const redirectTo = Linking.createURL('auth/callback');
       const { data: authData, error: authError } = await supabase.auth.signUp({
         email: params.email.trim(),
         password: params.password,
         options: {
+          emailRedirectTo: redirectTo,
           data: {
             first_name: params.firstName.trim(),
             last_name: params.lastName.trim(),
@@ -282,12 +286,35 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  const resendVerificationEmail = async (email: string): Promise<{ error: string | null }> => {
+    if (!isSupabaseConfigured) {
+      return { error: null };
+    }
+    try {
+      const redirectTo = Linking.createURL('auth/callback');
+      const { error } = await supabase.auth.resend({
+        type: 'signup',
+        email: email.trim(),
+        options: { emailRedirectTo: redirectTo },
+      });
+      if (error) {
+        return { error: formatAuthError(error) };
+      }
+      return { error: null };
+    } catch (err: unknown) {
+      return { error: formatAuthError(err) };
+    }
+  };
+
   const resetPassword = async (email: string): Promise<{ error: string | null }> => {
     if (!isSupabaseConfigured) {
       return { error: null };
     }
     try {
-      const { error } = await supabase.auth.resetPasswordForEmail(email.trim());
+      const redirectTo = Linking.createURL('auth/callback');
+      const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+        redirectTo,
+      });
       if (error) {
         return { error: formatAuthError(error) };
       }
@@ -360,6 +387,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         isConfigured: isSupabaseConfigured,
         signIn,
         signUp,
+        resendVerificationEmail,
         resetPassword,
         updateProfile,
         signOut,

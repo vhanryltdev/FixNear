@@ -95,6 +95,21 @@ export function BottomNavigation() {
             >
               <View style={[styles.iconWrapper, isActive && styles.activeIconWrapper]}>
                 <IconComponent size={22} color={iconColor} strokeWidth={isActive ? 2.4 : 2} />
+                {item.key === 'messages' && (
+                  <View
+                    style={{
+                      position: 'absolute',
+                      top: 2,
+                      right: 6,
+                      width: 8,
+                      height: 8,
+                      borderRadius: 4,
+                      backgroundColor: '#EF4444',
+                      borderWidth: 1.5,
+                      borderColor: FixNearColors.white,
+                    }}
+                  />
+                )}
               </View>
               <Text style={[styles.tabLabel, isActive ? styles.activeTabLabel : styles.inactiveTabLabel]}>
                 {item.label}

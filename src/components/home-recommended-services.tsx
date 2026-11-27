@@ -1,7 +1,7 @@
 import React from 'react';
 import { View, Text, StyleSheet, Pressable, ScrollView } from 'react-native';
+import { router, RelativePathString } from 'expo-router';
 import { Star, ShieldCheck, Clock, CalendarCheck } from 'lucide-react-native';
-import { router } from 'expo-router';
 
 import { FixNearColors } from '@/constants/theme';
 import { RECOMMENDED_SERVICES, RecommendedService } from '@/constants/service-images';
@@ -18,10 +18,29 @@ export function HomeRecommendedServices({ onBookService }: HomeRecommendedServic
       onBookService(service);
     } else {
       router.push({
-        pathname: '/services/[id]',
-        params: { id: service.category },
+        pathname: '/book' as RelativePathString,
+        params: {
+          serviceId: service.id,
+          serviceName: service.name,
+          category: service.category,
+          price: service.startingPrice,
+          imageUrl: service.imageUrl,
+          providerId: service.providerId,
+          providerName: service.providerName,
+          providerAvatarUrl: service.providerAvatarUrl || '',
+          rating: String(service.rating),
+          reviewCount: String(service.reviewCount),
+          duration: service.duration,
+        },
       });
     }
+  };
+
+  const handleViewProfile = (providerId: string) => {
+    router.push({
+      pathname: '/providers/[id]',
+      params: { id: providerId },
+    });
   };
 
   return (
@@ -94,19 +113,26 @@ export function HomeRecommendedServices({ onBookService }: HomeRecommendedServic
                 <Text style={styles.reviewCount}>({item.reviewCount} reviews)</Text>
               </View>
 
-              {/* Price and Book Action */}
+              {/* Price and Book / View Profile Actions */}
               <View style={styles.priceRow}>
                 <View>
                   <Text style={styles.priceLabel}>Starting from</Text>
                   <Text style={styles.priceValue}>{item.startingPrice}</Text>
                 </View>
 
-                <Pressable
-                  onPress={() => handleBookNow(item)}
-                  style={({ pressed }) => [styles.bookBtn, pressed && styles.bookBtnPressed]}>
-                  <CalendarCheck size={14} color={FixNearColors.white} strokeWidth={2.4} />
-                  <Text style={styles.bookBtnText}>Book Now</Text>
-                </Pressable>
+                <View style={{ flexDirection: 'row', gap: 6 }}>
+                  <Pressable
+                    onPress={() => handleViewProfile(item.providerId)}
+                    style={({ pressed }) => [styles.viewProBtn, pressed && styles.bookBtnPressed]}>
+                    <Text style={styles.viewProBtnText}>Profile</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => handleBookNow(item)}
+                    style={({ pressed }) => [styles.bookBtn, pressed && styles.bookBtnPressed]}>
+                    <CalendarCheck size={13} color={FixNearColors.white} strokeWidth={2.4} />
+                    <Text style={styles.bookBtnText}>Book Now</Text>
+                  </Pressable>
+                </View>
               </View>
             </View>
           </View>
@@ -263,11 +289,23 @@ const styles = StyleSheet.create({
   bookBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
+    gap: 4,
     backgroundColor: FixNearColors.primary,
-    paddingHorizontal: 12,
+    paddingHorizontal: 10,
     paddingVertical: 7,
     borderRadius: 8,
+  },
+  viewProBtn: {
+    backgroundColor: FixNearColors.primaryMuted,
+    paddingHorizontal: 9,
+    paddingVertical: 7,
+    borderRadius: 8,
+    justifyContent: 'center',
+  },
+  viewProBtnText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: FixNearColors.primary,
   },
   bookBtnPressed: {
     opacity: 0.85,

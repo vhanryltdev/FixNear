@@ -39,6 +39,8 @@ import { ServiceProvider } from '@/types/provider';
 import { ProfessionalPost } from '@/types/post';
 import { ImageWithFallback } from '@/components/ui/ImageWithFallback';
 import { UserAvatar } from '@/components/ui/UserAvatar';
+import { useAuth } from '@/hooks/useAuth';
+import { supabase } from '@/lib/supabase';
 import { SERVICE_PHOTOS } from '@/constants/service-images';
 
 // Provider detailed services list
@@ -53,6 +55,7 @@ interface ProviderServiceItem {
 export default function ProviderProfileScreen() {
   const insets = useSafeAreaInsets();
   const { id } = useLocalSearchParams<{ id: string }>();
+  const { user, isConfigured } = useAuth();
 
   // Find provider by ID, fallback to first provider if not found
   const provider: ServiceProvider = useMemo(() => {
@@ -184,14 +187,34 @@ export default function ProviderProfileScreen() {
     Alert.alert('Deleted', 'Project removed from portfolio.');
   };
 
-  const handleCompleteBooking = () => {
+  const handleCompleteBooking = async () => {
+    if (isConfigured && user?.id) {
+      const numericPrice = parseInt(selectedService.price.replace(/[^0-9]/g, ''), 10) || 50;
+      const { error } = await supabase.from('bookings').insert([
+        {
+          customer_id: user.id,
+          provider_id: provider.id,
+          booking_date: selectedDate.split(',')[0] || 'Tomorrow',
+          booking_time: selectedDate.split(',')[1]?.trim() || '10:00 AM',
+          service_location: serviceLocation.trim() || 'Customer Address',
+          problem_description: problemDescription.trim() || selectedService.title,
+          status: 'pending',
+          total_price: numericPrice,
+          notes: selectedService.title,
+        },
+      ]);
+      if (error) {
+        console.warn('[FixNear Booking] Supabase insert notice:', error.message);
+      }
+    }
+
     setBookingSubmitted(true);
     setTimeout(() => {
       setShowBookingModal(false);
       setBookingSubmitted(false);
       setBookingStep(1);
       router.push('/bookings');
-    }, 1800);
+    }, 1500);
   };
 
   return (

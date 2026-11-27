@@ -7,6 +7,7 @@ import {
   Pressable,
   Alert,
   Modal,
+  TextInput,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -16,6 +17,7 @@ import {
   X,
   CheckCircle,
   AlertCircle,
+  Star,
 } from 'lucide-react-native';
 import { FixNearColors, MaxContentWidth } from '@/constants/theme';
 import { BottomNavigation } from '@/components/bottom-navigation';
@@ -51,11 +53,54 @@ const SUMMARY_COLORS: Record<StatusKey, { bg: string; text: string; count: strin
 
 export default function BookingsScreen() {
   const insets = useSafeAreaInsets();
-  const { user, isConfigured } = useAuth();
+  const { user, profile, isConfigured } = useAuth();
+  const isProvider = profile?.account_type === 'Service Provider';
 
   const [bookings, setBookings] = useState<Booking[]>(SOURCE_BOOKINGS);
   const [activeFilter, setActiveFilter] = useState<StatusKey>('upcoming');
   const [selectedBooking, setSelectedBooking] = useState<Booking | null>(null);
+  const [reviewTarget, setReviewTarget] = useState<Booking | null>(null);
+  const [reviewRating, setReviewRating] = useState(5);
+  const [reviewComment, setReviewComment] = useState('');
+  const [reviewedIds, setReviewedIds] = useState<Record<string, boolean>>({});
+
+  const handleMarkCompleted = async (booking: Booking) => {
+    setBookings((prev) =>
+      prev.map((b) =>
+        b.id === booking.id ? { ...b, status: 'completed' as StatusKey } : b
+      )
+    );
+    if (isConfigured && user?.id && booking.id.length > 10) {
+      await supabase
+        .from('bookings')
+        .update({ status: 'completed' })
+        .eq('id', booking.id);
+    }
+    Alert.alert('Completed', 'Service marked as completed.');
+  };
+
+  const handleSubmitReview = async () => {
+    if (!reviewTarget) return;
+    if (isConfigured && user?.id) {
+      const { error } = await supabase.from('reviews').insert([
+        {
+          booking_id: reviewTarget.id,
+          customer_id: user.id,
+          provider_id: user.id,
+          rating: reviewRating,
+          comment: reviewComment.trim() || null,
+        },
+      ]);
+      if (error) {
+        console.warn('[FixNear Review] Supabase notice:', error.message);
+      }
+    }
+    setReviewedIds((prev) => ({ ...prev, [reviewTarget.id]: true }));
+    setReviewTarget(null);
+    setReviewComment('');
+    setReviewRating(5);
+    Alert.alert('Thank You!', 'Your review has been submitted.');
+  };
 
   // Fetch user bookings from Supabase if authenticated & configured
   useEffect(() => {
@@ -274,12 +319,34 @@ export default function BookingsScreen() {
                     <Text style={styles.viewDetailsBtnText}>View Details</Text>
                   </Pressable>
 
+                  {booking.status === 'upcoming' && isProvider && (
+                    <Pressable
+                      style={[styles.viewDetailsBtn, { backgroundColor: '#ECFDF5', borderColor: '#A7F3D0' }]}
+                      onPress={() => handleMarkCompleted(booking)}
+                    >
+                      <Text style={[styles.viewDetailsBtnText, { color: '#059669' }]}>
+                        Mark Completed
+                      </Text>
+                    </Pressable>
+                  )}
+
                   {booking.status === 'upcoming' && (
                     <Pressable
                       style={styles.cancelBtn}
                       onPress={() => handleCancel(booking)}
                     >
                       <Text style={styles.cancelBtnText}>Cancel</Text>
+                    </Pressable>
+                  )}
+
+                  {booking.status === 'completed' && !reviewedIds[booking.id] && (
+                    <Pressable
+                      style={[styles.viewDetailsBtn, { backgroundColor: '#FFFBEB', borderColor: '#FDE68A' }]}
+                      onPress={() => setReviewTarget(booking)}
+                    >
+                      <Text style={[styles.viewDetailsBtnText, { color: '#B45309' }]}>
+                        ★ Write Review
+                      </Text>
                     </Pressable>
                   )}
                 </View>
@@ -366,6 +433,66 @@ export default function BookingsScreen() {
                 </ScrollView>
               </>
             )}
+          </View>
+        </View>
+      </Modal>
+      {/* ── Review modal ── */}
+      <Modal
+        visible={reviewTarget !== null}
+        animationType="fade"
+        transparent
+        onRequestClose={() => setReviewTarget(null)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalSheet, { paddingBottom: Math.max(insets.bottom, 24) }]}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Rate {reviewTarget?.provider}</Text>
+              <Pressable onPress={() => setReviewTarget(null)} style={styles.modalCloseBtn}>
+                <X size={20} color={FixNearColors.darkNavy} />
+              </Pressable>
+            </View>
+            <View style={{ flexDirection: 'row', gap: 10, justifyContent: 'center', paddingVertical: 8 }}>
+              {[1, 2, 3, 4, 5].map((star) => (
+                <Pressable key={star} onPress={() => setReviewRating(star)}>
+                  <Star
+                    size={32}
+                    color={FixNearColors.starYellow}
+                    fill={star <= reviewRating ? FixNearColors.starYellow : 'transparent'}
+                  />
+                </Pressable>
+              ))}
+            </View>
+            <TextInput
+              style={{
+                borderWidth: 1,
+                borderColor: FixNearColors.border,
+                borderRadius: 12,
+                padding: 12,
+                minHeight: 80,
+                textAlignVertical: 'top',
+                color: FixNearColors.darkNavy,
+                backgroundColor: FixNearColors.background,
+              }}
+              multiline
+              placeholder="Share your experience with this professional..."
+              placeholderTextColor={FixNearColors.secondaryText}
+              value={reviewComment}
+              onChangeText={setReviewComment}
+            />
+            <Pressable
+              onPress={handleSubmitReview}
+              style={{
+                backgroundColor: FixNearColors.primary,
+                paddingVertical: 13,
+                borderRadius: 12,
+                alignItems: 'center',
+                marginTop: 12,
+              }}
+            >
+              <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 14 }}>
+                Submit Review
+              </Text>
+            </Pressable>
           </View>
         </View>
       </Modal>
