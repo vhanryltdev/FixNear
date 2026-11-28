@@ -9,6 +9,7 @@ import { AuthProvider } from '@/contexts/AuthContext';
 import { useAuth } from '@/hooks/useAuth';
 import { LocationProvider } from '@/contexts/LocationContext';
 import { LocationPicker } from '@/components/location-picker';
+import { PresenceProvider } from '@/contexts/PresenceContext';
 
 if (Platform.OS !== 'web') {
   SplashScreen.preventAutoHideAsync().catch(() => { });
@@ -46,6 +47,7 @@ export default function RootLayout() {
 
   return (
     <AuthProvider>
+      <PresenceProvider>
       <LocationProvider>
         <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
           <StatusBar style="dark" />
@@ -54,6 +56,7 @@ export default function RootLayout() {
           <LocationPicker />
         </ThemeProvider>
       </LocationProvider>
+      </PresenceProvider>
     </AuthProvider>
   );
 }

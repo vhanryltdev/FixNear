@@ -1,6 +1,17 @@
 -- Requires the existing marketplace and 20261127 availability migrations.
 -- Stores administrative areas only. No GPS coordinates or private addresses.
 BEGIN;
+-- Reconcile columns when the original supabase-schema.sql was installed first.
+-- CREATE TABLE IF NOT EXISTS in the marketplace migration cannot add them.
+ALTER TABLE public.profiles
+  ADD COLUMN IF NOT EXISTS avatar_url text,
+  ADD COLUMN IF NOT EXISTS is_verified boolean NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS is_suspended boolean NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS is_available boolean NOT NULL DEFAULT true;
+ALTER TABLE public.provider_details
+  ADD COLUMN IF NOT EXISTS specialization text,
+  ADD COLUMN IF NOT EXISTS is_available_now boolean DEFAULT true;
+ALTER TABLE public.services ADD COLUMN IF NOT EXISTS image_url text;
 CREATE OR REPLACE FUNCTION public.is_service_place(p jsonb) RETURNS boolean
 LANGUAGE plpgsql IMMUTABLE SET search_path = '' AS $$
 BEGIN
@@ -96,7 +107,7 @@ RETURNS TABLE (id uuid, name text, avatar_url text, specialization text, is_veri
 LANGUAGE sql STABLE SECURITY INVOKER SET search_path = '' AS $$
   SELECT p.id, coalesce(nullif(btrim(concat_ws(' ', p.first_name, p.last_name)), ''), d.business_name),
     p.avatar_url, d.specialization, p.is_verified,
-    coalesce(p.is_available, true) AND coalesce(d.is_available_now, false),
+    coalesce(p.is_available, false) AND coalesce(d.is_available_now, false),
     r.rating, r.review_count,
     coalesce((SELECT jsonb_agg(jsonb_build_object('id', s.id, 'title', s.title, 'price', s.price,
       'category_id', s.category_id, 'image_url', s.image_url, 'availability_status', s.availability_status) ORDER BY s.price, s.id)
@@ -109,7 +120,7 @@ LANGUAGE sql STABLE SECURITY INVOKER SET search_path = '' AS $$
       'city', jsonb_build_object('code', p_city_code)))
     AND EXISTS (SELECT 1 FROM jsonb_array_elements(d.service_areas) a
       WHERE a->'region'->>'code' = p_region_code AND a->'city'->>'code' = p_city_code
-      AND (a->'barangay' = 'null'::jsonb OR a->'barangay'->>'code' = p_barangay_code))
+      AND (p_barangay_code IS NULL OR a->'barangay' = 'null'::jsonb OR a->'barangay'->>'code' = p_barangay_code))
   ORDER BY r.rating DESC NULLS LAST, r.review_count DESC, p.id LIMIT 50;
 $$;
 REVOKE ALL ON FUNCTION public.nearby_service_providers(text, text, text) FROM PUBLIC;

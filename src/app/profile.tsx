@@ -12,6 +12,7 @@ import {
   Alert,
   Modal,
   Linking,
+  Animated,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
@@ -36,6 +37,15 @@ import {
   X,
   Camera,
   Shield,
+  MessageCircle,
+  Star,
+  Bell,
+  Briefcase,
+  FileText,
+  Info,
+  BookOpen,
+  LifeBuoy,
+  Zap,
 } from 'lucide-react-native';
 import { FixNearColors, MaxContentWidth } from '@/constants/theme';
 import { BottomNavigation } from '@/components/bottom-navigation';
@@ -152,6 +162,617 @@ function FormInput({
     </View>
   );
 }
+
+// ─── App version ─────────────────────────────────────────────────────────────
+const APP_VERSION = '1.0.0';
+
+// ─── Benefit items ───────────────────────────────────────────────────────────
+const BENEFITS = [
+  { icon: Briefcase, label: 'Book professional services', color: '#2563EB', bg: '#EFF6FF' },
+  { icon: MessageCircle, label: 'Chat with providers', color: '#7C3AED', bg: '#F5F3FF' },
+  { icon: Heart, label: 'Save favorite professionals', color: '#DC2626', bg: '#FEF2F2' },
+  { icon: Calendar, label: 'Track service requests', color: '#059669', bg: '#ECFDF5' },
+  { icon: Bell, label: 'Receive booking updates', color: '#D97706', bg: '#FFFBEB' },
+  { icon: Star, label: 'Submit ratings & reviews', color: '#0891B2', bg: '#ECFEFF' },
+];
+
+// ─── Public menu items ────────────────────────────────────────────────────────
+const PUBLIC_MENU_ITEMS = [
+  { icon: Briefcase, label: 'Explore Services', action: () => router.push('/explore') },
+  { icon: Info, label: 'About FixNear', action: 'about' },
+  { icon: BookOpen, label: 'How FixNear Works', action: 'how-it-works' },
+  { icon: LifeBuoy, label: 'Help & Support', action: 'support' },
+  { icon: HelpCircle, label: 'Frequently Asked Questions', action: 'faq' },
+  { icon: Shield, label: 'Privacy Policy', action: 'privacy' },
+  { icon: FileText, label: 'Terms & Conditions', action: 'terms' },
+];
+
+// ─── Info modal content ───────────────────────────────────────────────────────
+const INFO_CONTENT: Record<string, { title: string; body: string }> = {
+  about: {
+    title: 'About FixNear',
+    body: 'FixNear is a local service marketplace that connects customers with skilled professionals for home repairs, maintenance, and other service needs. Our platform makes it easy to discover, book, and review service providers in your area.',
+  },
+  'how-it-works': {
+    title: 'How FixNear Works',
+    body: '1. Search for a service or browse categories.\n2. View provider profiles, ratings, and availability.\n3. Book a professional at a time that works for you.\n4. Chat directly with your provider.\n5. After the job, leave a rating and review.\n\nIt\'s that simple.',
+  },
+  support: {
+    title: 'Help & Support',
+    body: 'Need help? Our support team is ready to assist you.\n\n• Browse our FAQ section for quick answers.\n• For account issues, please log in and use the in-app support.\n• For general inquiries, visit our website.',
+  },
+  faq: {
+    title: 'Frequently Asked Questions',
+    body: 'Q: Is FixNear free to use?\nA: Browsing and searching are always free. Service fees apply when you book.\n\nQ: How are professionals verified?\nA: Providers go through an approval review before they can offer services.\n\nQ: Can I cancel a booking?\nA: Yes. Cancellation policies vary by provider. Check the booking details.\n\nQ: How do I become a provider?\nA: Create a Service Provider account and complete your profile.',
+  },
+  privacy: {
+    title: 'Privacy Policy',
+    body: 'FixNear collects only the information needed to provide and improve the service. Your personal data is never sold to third parties. We use industry-standard encryption for all data in transit and at rest.\n\nYou may request deletion of your account and associated data at any time by contacting support.',
+  },
+  terms: {
+    title: 'Terms & Conditions',
+    body: 'By using FixNear, you agree to our terms of service. Users must be 18 or older. Providers are independent contractors, not employees of FixNear. FixNear is a platform that facilitates connections but is not responsible for the quality of services provided.\n\nFull terms are available on our website.',
+  },
+};
+
+// ─── GuestProfilePage component ───────────────────────────────────────────────
+function GuestProfilePage({
+  onLogin,
+  onRegister,
+  insets,
+}: {
+  onLogin: () => void;
+  onRegister: (asProvider?: boolean) => void;
+  insets: { top: number; bottom: number };
+}) {
+  // Entrance animations
+  const [heroAnim] = useState(() => new Animated.Value(0));
+  const [benefitsAnim] = useState(() => new Animated.Value(0));
+  const [proCardAnim] = useState(() => new Animated.Value(0));
+
+  useEffect(() => {
+    Animated.stagger(80, [
+      Animated.spring(heroAnim, { toValue: 1, useNativeDriver: true, tension: 60, friction: 8 }),
+      Animated.spring(benefitsAnim, { toValue: 1, useNativeDriver: true, tension: 60, friction: 8 }),
+      Animated.spring(proCardAnim, { toValue: 1, useNativeDriver: true, tension: 60, friction: 8 }),
+    ]).start();
+  }, [heroAnim, benefitsAnim, proCardAnim]);
+
+  const heroStyle = {
+    opacity: heroAnim,
+    transform: [{ translateY: heroAnim.interpolate({ inputRange: [0, 1], outputRange: [24, 0] }) }],
+  };
+  const benefitsStyle = {
+    opacity: benefitsAnim,
+    transform: [{ translateY: benefitsAnim.interpolate({ inputRange: [0, 1], outputRange: [24, 0] }) }],
+  };
+  const proCardStyle = {
+    opacity: proCardAnim,
+    transform: [{ translateY: proCardAnim.interpolate({ inputRange: [0, 1], outputRange: [24, 0] }) }],
+  };
+
+  // Info modal
+  const [infoModal, setInfoModal] = useState<string | null>(null);
+  const infoContent = infoModal ? INFO_CONTENT[infoModal] : null;
+
+  const handleMenuAction = (action: string | (() => void)) => {
+    if (typeof action === 'function') {
+      action();
+    } else if (action in INFO_CONTENT) {
+      setInfoModal(action);
+    }
+  };
+
+  return (
+    <View style={[gStyles.screen, { paddingTop: insets.top }]}>
+      <ScrollView
+        contentContainerStyle={[gStyles.scrollContent, { paddingBottom: insets.bottom + 100 }]}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* ── HERO SECTION ── */}
+        <Animated.View style={[gStyles.heroSection, heroStyle]}>
+          {/* Logo */}
+          <View style={gStyles.logoWrap}>
+            <View style={gStyles.logoBadge}>
+              <Wrench size={28} color="#FFFFFF" strokeWidth={2.5} />
+            </View>
+            <View style={gStyles.logoGlow} />
+          </View>
+
+          <Text style={gStyles.brandName}>FixNear</Text>
+          <Text style={gStyles.heroHeading}>Welcome to FixNear</Text>
+          <Text style={gStyles.heroDesc}>
+            Your trusted connection to local repair and service professionals.
+          </Text>
+
+          {/* CTA Buttons */}
+          <View style={gStyles.ctaGroup}>
+            <Pressable
+              style={({ pressed }) => [gStyles.primaryBtn, pressed && gStyles.pressed]}
+              onPress={onLogin}
+              accessibilityLabel="Sign In"
+            >
+              <User size={18} color="#FFFFFF" strokeWidth={2.5} style={{ marginRight: 8 }} />
+              <Text style={gStyles.primaryBtnText}>Sign In</Text>
+            </Pressable>
+
+            <Pressable
+              style={({ pressed }) => [gStyles.outlineBtn, pressed && gStyles.pressed]}
+              onPress={() => onRegister()}
+              accessibilityLabel="Create an Account"
+            >
+              <Text style={gStyles.outlineBtnText}>Create an Account</Text>
+            </Pressable>
+          </View>
+
+          {/* Guest browse hint */}
+          <Pressable onPress={() => router.push('/explore')} style={gStyles.exploreLink}>
+            <Text style={gStyles.exploreLinkText}>Browse services without an account</Text>
+            <ChevronRight size={14} color={FixNearColors.secondaryText} strokeWidth={2} />
+          </Pressable>
+        </Animated.View>
+
+        {/* ── BENEFITS SECTION ── */}
+        <Animated.View style={[gStyles.section, benefitsStyle]}>
+          <Text style={gStyles.sectionLabel}>FEATURES</Text>
+          <Text style={gStyles.sectionTitle}>Unlock more with FixNear</Text>
+          <Text style={gStyles.sectionDesc}>
+            Create a free account to access the full FixNear experience.
+          </Text>
+
+          <View style={gStyles.benefitsGrid}>
+            {BENEFITS.map((item) => {
+              const Icon = item.icon;
+              return (
+                <View key={item.label} style={gStyles.benefitCard}>
+                  <View style={[gStyles.benefitIconWrap, { backgroundColor: item.bg }]}>
+                    <Icon size={18} color={item.color} strokeWidth={2.2} />
+                  </View>
+                  <Text style={gStyles.benefitLabel}>{item.label}</Text>
+                </View>
+              );
+            })}
+          </View>
+        </Animated.View>
+
+        {/* ── BECOME A PROFESSIONAL CARD ── */}
+        <Animated.View style={[gStyles.section, proCardStyle]}>
+          <Pressable
+            style={({ pressed }) => [gStyles.proCard, pressed && gStyles.pressed]}
+            onPress={() => onRegister(true)}
+            accessibilityLabel="Become a Professional – Get Started"
+          >
+            <View style={gStyles.proCardIconWrap}>
+              <Zap size={24} color="#FFFFFF" strokeWidth={2.4} />
+            </View>
+            <View style={gStyles.proCardContent}>
+              <Text style={gStyles.proCardTitle}>Become a Professional</Text>
+              <Text style={gStyles.proCardDesc}>
+                Showcase your skills, connect with customers, and grow your business.
+              </Text>
+              <View style={gStyles.proCardBtn}>
+                <Text style={gStyles.proCardBtnText}>Get Started</Text>
+                <ChevronRight size={14} color={FixNearColors.primary} strokeWidth={2.5} />
+              </View>
+            </View>
+          </Pressable>
+        </Animated.View>
+
+        {/* ── PUBLIC MENU ── */}
+        <View style={gStyles.section}>
+          <Text style={gStyles.sectionLabel}>QUICK LINKS</Text>
+          <View style={gStyles.menuCard}>
+            {PUBLIC_MENU_ITEMS.map((item, idx) => {
+              const Icon = item.icon;
+              const isLast = idx === PUBLIC_MENU_ITEMS.length - 1;
+              return (
+                <Pressable
+                  key={item.label}
+                  style={({ pressed }) => [
+                    gStyles.menuItem,
+                    !isLast && gStyles.menuItemBorder,
+                    pressed && gStyles.menuItemPressed,
+                  ]}
+                  onPress={() => handleMenuAction(item.action)}
+                  accessibilityLabel={item.label}
+                >
+                  <View style={gStyles.menuIconWrap}>
+                    <Icon size={16} color={FixNearColors.primary} strokeWidth={2} />
+                  </View>
+                  <Text style={gStyles.menuLabel}>{item.label}</Text>
+                  <ChevronRight size={16} color={FixNearColors.secondaryText} strokeWidth={2} />
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+
+        {/* ── FOOTER ── */}
+        <View style={gStyles.footer}>
+          <View style={gStyles.footerLogo}>
+            <Wrench size={14} color={FixNearColors.secondaryText} strokeWidth={2} />
+            <Text style={gStyles.footerBrand}>FixNear</Text>
+          </View>
+          <Text style={gStyles.footerVersion}>Version {APP_VERSION}</Text>
+          <Text style={gStyles.footerCopy}>© {new Date().getFullYear()} FixNear. All rights reserved.</Text>
+        </View>
+      </ScrollView>
+
+      {/* Info Modal */}
+      <Modal
+        visible={!!infoModal}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setInfoModal(null)}
+      >
+        <View style={gStyles.modalOverlay}>
+          <View style={gStyles.modalContent}>
+            <View style={gStyles.modalHeader}>
+              <Text style={gStyles.modalTitle}>{infoContent?.title}</Text>
+              <Pressable onPress={() => setInfoModal(null)} hitSlop={12}>
+                <X size={20} color={FixNearColors.darkNavy} strokeWidth={2} />
+              </Pressable>
+            </View>
+            <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: 320 }}>
+              <Text style={gStyles.modalBody}>{infoContent?.body}</Text>
+            </ScrollView>
+            <Pressable style={gStyles.modalCloseBtn} onPress={() => setInfoModal(null)}>
+              <Text style={gStyles.modalCloseBtnText}>Close</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+
+      <BottomNavigation />
+    </View>
+  );
+}
+
+// ─── GuestProfilePage styles ──────────────────────────────────────────────────
+const gStyles = StyleSheet.create({
+  screen: {
+    flex: 1,
+    backgroundColor: FixNearColors.background,
+  },
+  scrollContent: {
+    maxWidth: MaxContentWidth,
+    alignSelf: 'center',
+    width: '100%',
+  },
+
+  // Hero
+  heroSection: {
+    paddingHorizontal: 24,
+    paddingTop: 32,
+    paddingBottom: 28,
+    alignItems: 'center',
+  },
+  logoWrap: {
+    position: 'relative',
+    marginBottom: 16,
+  },
+  logoBadge: {
+    width: 72,
+    height: 72,
+    borderRadius: 22,
+    backgroundColor: FixNearColors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...Platform.select({
+      ios: { shadowColor: FixNearColors.primary, shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.3, shadowRadius: 10 },
+      android: { elevation: 8 },
+      web: { boxShadow: '0 6px 20px rgba(37,99,235,0.3)' },
+    }),
+  } as any,
+  logoGlow: {
+    position: 'absolute',
+    width: 72,
+    height: 72,
+    borderRadius: 22,
+    backgroundColor: FixNearColors.primary,
+    opacity: 0.12,
+    top: 6,
+    left: 6,
+  },
+  brandName: {
+    fontSize: 30,
+    fontWeight: '900',
+    color: FixNearColors.primary,
+    letterSpacing: -0.5,
+    marginBottom: 10,
+  },
+  heroHeading: {
+    fontSize: 24,
+    fontWeight: '800',
+    color: FixNearColors.darkNavy,
+    textAlign: 'center',
+    marginBottom: 10,
+    letterSpacing: -0.3,
+  },
+  heroDesc: {
+    fontSize: 15,
+    color: FixNearColors.secondaryText,
+    textAlign: 'center',
+    lineHeight: 22,
+    marginBottom: 28,
+    paddingHorizontal: 8,
+  },
+  ctaGroup: {
+    width: '100%',
+    gap: 12,
+  },
+  primaryBtn: {
+    backgroundColor: FixNearColors.primary,
+    borderRadius: 14,
+    paddingVertical: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexDirection: 'row',
+    gap: 8,
+    minHeight: 52,
+  },
+  primaryBtnText: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  outlineBtn: {
+    borderWidth: 1.5,
+    borderColor: FixNearColors.primary,
+    borderRadius: 14,
+    paddingVertical: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 52,
+    backgroundColor: '#FFFFFF',
+  },
+  outlineBtnText: {
+    color: FixNearColors.primary,
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  pressed: { opacity: 0.72 },
+  exploreLink: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 18,
+    gap: 4,
+    paddingVertical: 6,
+  },
+  exploreLinkText: {
+    fontSize: 13,
+    color: FixNearColors.secondaryText,
+    fontWeight: '500',
+  },
+
+  // Section
+  section: {
+    paddingHorizontal: 20,
+    paddingBottom: 20,
+  },
+  sectionLabel: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: FixNearColors.primary,
+    letterSpacing: 1.2,
+    marginBottom: 6,
+  },
+  sectionTitle: {
+    fontSize: 20,
+    fontWeight: '800',
+    color: FixNearColors.darkNavy,
+    marginBottom: 6,
+    letterSpacing: -0.3,
+  },
+  sectionDesc: {
+    fontSize: 14,
+    color: FixNearColors.secondaryText,
+    marginBottom: 16,
+    lineHeight: 20,
+  },
+
+  // Benefits grid
+  benefitsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+  },
+  benefitCard: {
+    width: '48%',
+    flexGrow: 1,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: FixNearColors.border,
+    padding: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    ...Platform.select({
+      ios: { shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.05, shadowRadius: 4 },
+      android: { elevation: 1 },
+      web: { boxShadow: '0 1px 4px rgba(0,0,0,0.06)' },
+    }),
+  } as any,
+  benefitIconWrap: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  benefitLabel: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '600',
+    color: FixNearColors.darkNavy,
+    lineHeight: 16,
+  },
+
+  // Pro card
+  proCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: FixNearColors.border,
+    padding: 18,
+    flexDirection: 'row',
+    gap: 14,
+    alignItems: 'flex-start',
+    ...Platform.select({
+      ios: { shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.07, shadowRadius: 6 },
+      android: { elevation: 2 },
+      web: { boxShadow: '0 2px 8px rgba(0,0,0,0.08)' },
+    }),
+  } as any,
+  proCardIconWrap: {
+    width: 48,
+    height: 48,
+    borderRadius: 14,
+    backgroundColor: FixNearColors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  proCardContent: {
+    flex: 1,
+    gap: 4,
+  },
+  proCardTitle: {
+    fontSize: 17,
+    fontWeight: '800',
+    color: FixNearColors.darkNavy,
+    letterSpacing: -0.2,
+  },
+  proCardDesc: {
+    fontSize: 13,
+    color: FixNearColors.secondaryText,
+    lineHeight: 18,
+  },
+  proCardBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 8,
+    gap: 2,
+  },
+  proCardBtnText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: FixNearColors.primary,
+  },
+
+  // Public menu
+  menuCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: FixNearColors.border,
+    overflow: 'hidden',
+    ...Platform.select({
+      ios: { shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.05, shadowRadius: 4 },
+      android: { elevation: 1 },
+      web: { boxShadow: '0 1px 4px rgba(0,0,0,0.06)' },
+    }),
+  } as any,
+  menuItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 15,
+    gap: 12,
+  },
+  menuItemBorder: {
+    borderBottomWidth: 1,
+    borderBottomColor: FixNearColors.border,
+  },
+  menuItemPressed: { backgroundColor: '#F8FAFC' },
+  menuIconWrap: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: '#EFF6FF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  menuLabel: {
+    flex: 1,
+    fontSize: 15,
+    fontWeight: '500',
+    color: FixNearColors.darkNavy,
+  },
+
+  // Footer
+  footer: {
+    alignItems: 'center',
+    paddingVertical: 20,
+    paddingHorizontal: 24,
+    gap: 4,
+  },
+  footerLogo: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    marginBottom: 4,
+  },
+  footerBrand: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: FixNearColors.secondaryText,
+  },
+  footerVersion: {
+    fontSize: 12,
+    color: FixNearColors.secondaryText,
+    fontWeight: '500',
+  },
+  footerCopy: {
+    fontSize: 11,
+    color: '#94A3B8',
+  },
+
+  // Info modal
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(15,23,42,0.6)',
+    justifyContent: 'flex-end',
+  },
+  modalContent: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    padding: 24,
+    maxHeight: '80%',
+    gap: 12,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  modalTitle: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: FixNearColors.darkNavy,
+    flex: 1,
+    paddingRight: 12,
+  },
+  modalBody: {
+    fontSize: 14,
+    color: '#475569',
+    lineHeight: 22,
+  },
+  modalCloseBtn: {
+    backgroundColor: FixNearColors.primary,
+    paddingVertical: 14,
+    borderRadius: 14,
+    alignItems: 'center',
+    marginTop: 4,
+  },
+  modalCloseBtnText: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '700',
+  },
+});
 
 // ─── Main screen ──────────────────────────────────────────────────────────────
 
@@ -499,49 +1120,14 @@ export default function ProfileScreen() {
   }
 
   if (currentView === 'landing') {
-    return (
-      <View style={[styles.screen, { paddingTop: insets.top }]}>
-        <ScrollView
-          contentContainerStyle={[styles.landingContainer, { paddingBottom: 20 }]}
-          showsVerticalScrollIndicator={false}
-        >
-          {/* Logo badge */}
-          <View style={styles.logoBadge}>
-            <Wrench size={32} color={FixNearColors.white} strokeWidth={2.5} />
-          </View>
-
-          <Text style={styles.brandName}>FixNear</Text>
-          <Text style={styles.landingHeading}>Welcome to FixNear</Text>
-          <Text style={styles.landingDesc}>
-            Join our community to manage your bookings, connect with professionals, and get help
-            whenever you need it.
-          </Text>
-
-          <View style={styles.landingButtons}>
-            <Pressable
-              style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}
-              onPress={() => setView('login')}
-              accessibilityLabel="Login"
-            >
-              <Text style={styles.primaryBtnText}>Login</Text>
-            </Pressable>
-
-            <Pressable
-              style={({ pressed }) => [styles.outlineBtn, pressed && styles.pressed]}
-              onPress={() => setView('register')}
-              accessibilityLabel="Create Account"
-            >
-              <Text style={styles.outlineBtnText}>Create Account</Text>
-            </Pressable>
-
-            <Pressable onPress={handleGuest} style={styles.guestLink} accessibilityLabel="Continue as Guest">
-              <Text style={styles.guestText}>Continue as Guest</Text>
-            </Pressable>
-          </View>
-        </ScrollView>
-        <BottomNavigation />
-      </View>
-    );
+    return <GuestProfilePage
+      onLogin={() => setView('login')}
+      onRegister={(asProvider?: boolean) => {
+        if (asProvider) setRegisterForm(f => ({ ...f, accountType: 'Service Provider' }));
+        setView('register');
+      }}
+      insets={insets}
+    />;
   }
 
   // ═══════════════════════════════════════════════════════════════════════════

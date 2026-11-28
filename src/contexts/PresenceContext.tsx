@@ -19,6 +19,7 @@ export function PresenceProvider({ children }: { children: ReactNode }) {
   const { user, isConfigured } = useAuth();
   const [onlineUserIds, setOnlineUserIds] = useState<Set<string>>(() => new Set());
   const [isSelfOnline, setIsSelfOnline] = useState(false);
+  const [presenceOwner, setPresenceOwner] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isConfigured || !isSupabaseConfigured || !user?.id) {
@@ -53,6 +54,7 @@ export function PresenceProvider({ children }: { children: ReactNode }) {
         const state = channel.presenceState();
         const nextSet = new Set<string>(Object.keys(state));
         setOnlineUserIds(nextSet);
+        setPresenceOwner(userId);
         setIsSelfOnline(nextSet.has(userId));
       })
       .subscribe(async (status) => {
@@ -63,7 +65,7 @@ export function PresenceProvider({ children }: { children: ReactNode }) {
           });
           await updateLastSeen();
         } else if (status === 'CLOSED' || status === 'CHANNEL_ERROR') {
-          if (isMounted) setIsSelfOnline(false);
+          if (isMounted) { setIsSelfOnline(false); setOnlineUserIds(new Set()); }
         }
       });
 
@@ -94,12 +96,12 @@ export function PresenceProvider({ children }: { children: ReactNode }) {
   }, [user?.id, isConfigured]);
 
   const isUserOnline = (userId?: string | null): boolean => {
-    if (!userId) return false;
+    if (!userId || !user?.id || presenceOwner !== user.id) return false;
     return onlineUserIds.has(userId);
   };
 
   return (
-    <PresenceContext.Provider value={{ onlineUserIds, isUserOnline, isSelfOnline }}>
+    <PresenceContext.Provider value={{ onlineUserIds: user?.id && presenceOwner === user.id ? onlineUserIds : new Set(), isUserOnline, isSelfOnline: !!user?.id && presenceOwner === user.id && isSelfOnline }}>
       {children}
     </PresenceContext.Provider>
   );

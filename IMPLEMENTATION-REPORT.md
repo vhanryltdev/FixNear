@@ -1,5 +1,7 @@
 # FixNear implementation progress
 
+> Intelligent Sipalay discovery work is documented in [SIPALAY-IMPLEMENTATION.md](./SIPALAY-IMPLEMENTATION.md). Its deployment and demo-account counts are reported separately; no hosted seeding or GitHub push is implied.
+
 > Subsequent Preferred Location work is documented in [LOCATION-IMPLEMENTATION.md](./LOCATION-IMPLEMENTATION.md). Its location/discovery changes supersede the initial findings below for the homepage header and nearby recommendations. Live migration verification remains pending.
 
 ## Status

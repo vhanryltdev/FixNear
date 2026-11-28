@@ -37,6 +37,9 @@ import { ImageWithFallback } from '@/components/ui/ImageWithFallback';
 import { UserAvatar } from '@/components/ui/UserAvatar';
 import { useAuth } from '@/hooks/useAuth';
 import { supabase } from '@/lib/supabase';
+import { usePreferredLocation } from '@/contexts/LocationContext';
+import { bookingDateForOption } from '@/lib/booking-schedule';
+import { areaLabel } from '@/lib/service-area';
 import { pickImageFromDevice, uploadImageToSupabase } from '@/lib/storage';
 
 type BookingStep = 1 | 2 | 3 | 4;
@@ -47,6 +50,7 @@ const TIME_OPTIONS = ['09:00 AM', '11:00 AM', '02:00 PM', '04:30 PM'];
 export default function BookServiceScreen() {
   const insets = useSafeAreaInsets();
   const { user, profile, isConfigured } = useAuth();
+  const { preferences, open: openLocation } = usePreferredLocation();
   const params = useLocalSearchParams<{
     serviceId?: string;
     serviceName?: string;
@@ -81,7 +85,8 @@ export default function BookServiceScreen() {
   const [problemDescription, setProblemDescription] = useState('');
   const [preferredDate, setPreferredDate] = useState('Tomorrow');
   const [preferredTime, setPreferredTime] = useState('11:00 AM');
-  const [serviceLocation, setServiceLocation] = useState('Downtown, Metro');
+  const [serviceLocation, setServiceLocation] = useState('');
+  const [serviceMode, setServiceMode] = useState<'home' | 'shop'>('home');
   const [contactPhone, setContactPhone] = useState(profile?.phone || '');
   const [instructions, setInstructions] = useState('');
   const [attachmentUri, setAttachmentUri] = useState<string | null>(null);
@@ -129,6 +134,12 @@ export default function BookServiceScreen() {
     setSubmitError(null);
 
     try {
+      if (!isConfigured || !user?.id) throw new Error('Sign in before requesting a booking.');
+      if (!preferences.selected) throw new Error('Confirm your preferred service area before booking.');
+      if (!params.serviceId) throw new Error('Choose an available service from the professional profile.');
+      const { data: liveService, error: serviceError } = await supabase.from('services')
+        .select('id,price,availability_status').eq('id',params.serviceId).eq('provider_id',providerId).single();
+      if (serviceError || !liveService || liveService.availability_status !== 'available') throw new Error('This service is no longer available. Refresh the professional profile.');
       let uploadedAttachmentUrl: string | null = null;
       if (attachmentUri) {
         const upRes = await uploadImageToSupabase(attachmentUri, 'portfolio', 'booking');
@@ -137,8 +148,8 @@ export default function BookServiceScreen() {
         }
       }
 
-      const numericPrice = parseInt(servicePrice.replace(/[^0-9]/g, ''), 10) || 50;
-      let generatedId = `FN-${Date.now().toString().slice(-6)}`;
+      const numericPrice = Number(liveService.price);
+      let generatedId: string | null = null;
 
       if (isConfigured && user?.id) {
         const { data, error } = await supabase
@@ -147,7 +158,10 @@ export default function BookServiceScreen() {
             {
               customer_id: user.id,
               provider_id: providerId,
-              booking_date: preferredDate,
+              service_id: params.serviceId,
+              service_area: preferences.selected,
+              service_mode: serviceMode,
+              booking_date: bookingDateForOption(preferredDate),
               booking_time: preferredTime,
               service_location: serviceLocation.trim(),
               problem_description: problemDescription.trim(),
@@ -161,7 +175,7 @@ export default function BookServiceScreen() {
           .single();
 
         if (error) {
-          console.warn('[FixNear Book] Supabase insert notice:', error.message);
+          throw new Error(error.message);
         } else if (data?.id) {
           generatedId = data.id;
           // Notify provider when providerId is a real user UUID
@@ -175,9 +189,10 @@ export default function BookServiceScreen() {
               },
             ]);
           }
-        }
+        } else { throw new Error('The booking was not saved. Please retry.'); }
       }
 
+      if (!generatedId) throw new Error('The booking was not saved. Please retry.');
       setCreatedBookingId(generatedId);
       setStep(4);
     } catch (err: unknown) {
@@ -340,6 +355,14 @@ export default function BookServiceScreen() {
                   ))}
                 </View>
 
+                <Text style={styles.inputLabel}>Service Area</Text>
+                <Pressable style={styles.iconInput} onPress={() => openLocation()} accessibilityRole="button">
+                  <MapPin size={16} color={FixNearColors.primary} /><Text style={styles.iconInputInner}>{areaLabel(preferences.selected)}</Text>
+                </Pressable>
+                <View style={styles.chipsWrap}>{(['home','shop'] as const).map(mode => <Pressable key={mode} onPress={() => setServiceMode(mode)}
+                  accessibilityRole="button" accessibilityState={{ selected: serviceMode === mode }} style={[styles.chip,serviceMode === mode && styles.chipActive]}>
+                  <Text style={[styles.chipText,serviceMode === mode && styles.chipTextActive]}>{mode === 'home' ? 'Home service' : 'Visit shop'}</Text>
+                </Pressable>)}</View>
                 <Text style={styles.inputLabel}>Service Location *</Text>
                 <View style={styles.iconInput}>
                   <MapPin size={16} color={FixNearColors.secondaryText} />

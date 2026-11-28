@@ -1,0 +1,16 @@
+{
+  "source_url": "https://psa.gov.ph/classification/psgc/barangays/1804527000",
+  "region": { "code": "1800000000", "name": "Negros Island Region (NIR)" },
+  "province": { "code": "1804500000", "name": "Negros Occidental" },
+  "city": { "code": "1804527000", "name": "City of Sipalay" },
+  "barangays": [
+    ["1804527001", "Barangay 1"], ["1804527002", "Barangay 2"],
+    ["1804527003", "Barangay 3"], ["1804527004", "Barangay 4"],
+    ["1804527005", "Barangay 5"], ["1804527006", "Cabadiangan"],
+    ["1804527007", "Camindangan"], ["1804527008", "Canturay"],
+    ["1804527009", "Cartagena"], ["1804527010", "Cayhagan"],
+    ["1804527011", "Gil Montilla"], ["1804527012", "Mambaroto"],
+    ["1804527013", "Manlucahoc"], ["1804527014", "Maricalum"],
+    ["1804527015", "Nabulao"], ["1804527016", "Nauhang"], ["1804527017", "San Jose"]
+  ]
+}

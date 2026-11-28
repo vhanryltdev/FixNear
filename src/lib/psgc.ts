@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import dataset from '@/data/psgc/index.json';
+import sipalay from '@/data/psgc/sipalay.json';
 import { resolveAreaHints } from './service-area';
 import type { Place, ServiceArea, AddressHints } from './service-area';
 export type { AddressHints } from './service-area';
@@ -36,6 +37,10 @@ export function loadArea(code: string): Promise<AreaData> {
       const response = await fetch(`${base}/areas/${code}.json`, { signal: controller.signal });
       if (!response.ok) throw new Error('Location records are unavailable. Please retry.');
       const data = await response.json() as AreaData;
+      if (code === sipalay.province.code) {
+        const city = data.cities.find(item => item.code === sipalay.city.code);
+        if (city) city.barangays = sipalay.barangays.map(item => [item[0], item[1]]);
+      }
       if (!validData(data, code)) throw new Error('The location dataset returned invalid records.');
       void AsyncStorage.setItem(key, JSON.stringify(data)).catch(() => {});
       return data;
