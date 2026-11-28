@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, Pressable, RefreshControl } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { router, RelativePathString } from 'expo-router';
+import { router } from 'expo-router';
 import { Sparkles, ChevronRight } from 'lucide-react-native';
 
 import { FixNearColors, MaxContentWidth } from '@/constants/theme';
@@ -10,55 +10,25 @@ import { SearchBar } from '@/components/search-bar';
 import { HomeBannerCarousel } from '@/components/home-banner-carousel';
 import { HomePopularServices } from '@/components/home-popular-services';
 import { HomeCategoriesGrid } from '@/components/home-categories-grid';
-import { HomeRecommendedServices } from '@/components/home-recommended-services';
 import { NearbyProfessionals } from '@/components/nearby-professionals';
 import { HomeRecentWork } from '@/components/home-recent-work';
 import { HomeWhyChoose } from '@/components/home-why-choose';
 import { BottomNavigation } from '@/components/bottom-navigation';
-import { RecommendedService } from '@/constants/service-images';
-import { ServiceProvider } from '@/types/provider';
+import { usePreferredLocation } from '@/contexts/LocationContext';
 
 export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedLocation, setSelectedLocation] = useState('Downtown, Metro');
-  const [refreshing, setRefreshing] = useState(false);
+  const { refresh } = usePreferredLocation();
 
   const handleRefresh = () => {
-    setRefreshing(true);
-    setTimeout(() => setRefreshing(false), 600);
+    refresh();
   };
 
   const handleSearchSubmit = () => {
     router.push({
       pathname: '/search',
       params: searchQuery.trim() ? { q: searchQuery.trim() } : {},
-    });
-  };
-
-  const handleBookService = (service: RecommendedService) => {
-    router.push({
-      pathname: '/book' as RelativePathString,
-      params: {
-        serviceId: service.id,
-        serviceName: service.name,
-        category: service.category,
-        price: service.startingPrice,
-        imageUrl: service.imageUrl,
-        providerId: service.providerId,
-        providerName: service.providerName,
-        providerAvatarUrl: service.providerAvatarUrl || '',
-        rating: String(service.rating),
-        reviewCount: String(service.reviewCount),
-        duration: service.duration,
-      },
-    });
-  };
-
-  const handleViewProviderProfile = (provider: ServiceProvider) => {
-    router.push({
-      pathname: '/providers/[id]',
-      params: { id: provider.id },
     });
   };
 
@@ -75,7 +45,7 @@ export default function HomeScreen() {
         ]}
         refreshControl={
           <RefreshControl
-            refreshing={refreshing}
+            refreshing={false}
             onRefresh={handleRefresh}
             tintColor={FixNearColors.primary}
           />
@@ -83,10 +53,7 @@ export default function HomeScreen() {
         showsVerticalScrollIndicator={false}>
         <View style={styles.centerWrapper}>
           {/* Section A: Location Header */}
-          <HomeHeader
-            selectedLocation={selectedLocation}
-            onLocationChange={setSelectedLocation}
-          />
+          <HomeHeader />
 
           {/* Section B: Search Bar */}
           <View style={styles.searchSection}>
@@ -131,13 +98,9 @@ export default function HomeScreen() {
           <HomeCategoriesGrid />
 
           {/* Section F: Recommended for You */}
-          <HomeRecommendedServices onBookService={handleBookService} />
 
           {/* Section G: Nearby Professionals */}
-          <NearbyProfessionals
-            onExplorePress={() => router.push('/explore')}
-            onViewProfile={handleViewProviderProfile}
-          />
+          <NearbyProfessionals />
 
           {/* Section H: Recent Work From Professionals */}
           <HomeRecentWork />

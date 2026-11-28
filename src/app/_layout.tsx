@@ -7,6 +7,8 @@ import { AnimatedSplashOverlay } from '@/components/animated-icon';
 import { BrandedLoadingScreen } from '@/components/ui/BrandedLoadingScreen';
 import { AuthProvider } from '@/contexts/AuthContext';
 import { useAuth } from '@/hooks/useAuth';
+import { LocationProvider } from '@/contexts/LocationContext';
+import { LocationPicker } from '@/components/location-picker';
 
 if (Platform.OS !== 'web') {
   SplashScreen.preventAutoHideAsync().catch(() => { });
@@ -44,11 +46,14 @@ export default function RootLayout() {
 
   return (
     <AuthProvider>
-      <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-        <StatusBar style="dark" />
-        <AnimatedSplashOverlay />
-        <AppNavigator />
-      </ThemeProvider>
+      <LocationProvider>
+        <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
+          <StatusBar style="dark" />
+          <AnimatedSplashOverlay />
+          <AppNavigator />
+          <LocationPicker />
+        </ThemeProvider>
+      </LocationProvider>
     </AuthProvider>
   );
 }

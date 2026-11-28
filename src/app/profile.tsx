@@ -43,6 +43,9 @@ import { UserAvatar } from '@/components/ui/UserAvatar';
 import { pickImageFromDevice, uploadImageToSupabase } from '@/lib/storage';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
+import { PreferredLocationSettings } from '@/components/preferred-location-settings';
+import { usePreferredLocation } from '@/contexts/LocationContext';
+import { areaLabel } from '@/lib/service-area';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -153,6 +156,7 @@ function FormInput({
 // ─── Main screen ──────────────────────────────────────────────────────────────
 
 export default function ProfileScreen() {
+  const preferredLocation = usePreferredLocation();
   const insets = useSafeAreaInsets();
   const {
     user: authUser,
@@ -1343,6 +1347,7 @@ export default function ProfileScreen() {
         {/* ─────────────────────────────────────────────────────────────
             CUSTOMER MENU
             ───────────────────────────────────────────────────────────── */}
+        <PreferredLocationSettings />
         <View style={styles.menuCard}>
           {menuItems.map((item, idx) => {
             const IconComponent = item.icon;
@@ -1482,6 +1487,13 @@ export default function ProfileScreen() {
                 <X size={20} color={FixNearColors.darkNavy} />
               </Pressable>
             </View>
+
+            <Pressable style={styles.settingsRow} accessibilityRole="button" onPress={() => {
+              setShowSettingsModal(false); preferredLocation.open();
+            }}>
+              <Text style={styles.settingsText}>Preferred Location</Text>
+              <Text style={styles.settingsSub}>{areaLabel(preferredLocation.preferences.selected)}</Text>
+            </Pressable>
 
             <View style={styles.settingsRow}>
               <Text style={styles.settingsText}>Push Notifications</Text>

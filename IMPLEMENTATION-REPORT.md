@@ -1,5 +1,7 @@
 # FixNear implementation progress
 
+> Subsequent Preferred Location work is documented in [LOCATION-IMPLEMENTATION.md](./LOCATION-IMPLEMENTATION.md). Its location/discovery changes supersede the initial findings below for the homepage header and nearby recommendations. Live migration verification remains pending.
+
 ## Status
 
 Phase 1 has local authentication repairs and passing code checks. Live database and account verification are pending. Phases 2–10 are not complete. This is an initial code audit, not a claim that every screen or button has been functionally tested.
