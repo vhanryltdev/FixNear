@@ -27,6 +27,7 @@ import { SearchBar } from '@/components/search-bar';
 import { BottomNavigation } from '@/components/bottom-navigation';
 import { MOCK_PROVIDERS } from '@/constants/mock-data';
 import { ServiceProvider } from '@/types/provider';
+import { PublicProviderMap } from '@/components/public-provider-map';
 
 interface CategoryFilterItem {
   id: string;
@@ -140,6 +141,7 @@ export default function ExploreScreen() {
         ]}
         showsVerticalScrollIndicator={false}
       >
+        <PublicProviderMap />
         <View style={styles.resultsHeader}>
           <Text style={styles.resultsCount}>
             {filteredProviders.length} professional{filteredProviders.length === 1 ? '' : 's'} available

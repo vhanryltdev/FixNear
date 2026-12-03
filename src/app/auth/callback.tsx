@@ -3,15 +3,19 @@ import { View, Text, StyleSheet, ActivityIndicator, Pressable, TextInput } from 
 import { useLocalSearchParams, router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CheckCircle, AlertCircle } from 'lucide-react-native';
+import * as Linking from 'expo-linking';
 
 import { FixNearColors } from '@/constants/theme';
 import { supabase, isSupabaseConfigured } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { recoveryPasswordError } from '@/lib/auth-validation';
+import { consumeAuthCallback } from '@/lib/auth-callback';
+import { authRedirectUrl } from '@/lib/auth-redirect';
 
 export default function AuthCallbackScreen() {
   const insets = useSafeAreaInsets();
   const { refreshProfile } = useAuth();
+  const incomingUrl = Linking.useLinkingURL();
   const params = useLocalSearchParams<{
     code?: string;
     token_hash?: string;
@@ -20,6 +24,12 @@ export default function AuthCallbackScreen() {
     access_token?: string;
     refresh_token?: string;
   }>();
+  const callbackUrl = incomingUrl || (() => {
+    const url = new URL(authRedirectUrl());
+    Object.entries(params).forEach(([key, value]) => { if (typeof value === 'string') url.searchParams.set(key, value); });
+    return url.toString();
+  })();
+  const isRecovery = params.type === 'recovery' || new URLSearchParams(new URL(callbackUrl).hash.replace(/^#/, '')).get('type') === 'recovery';
 
   const [status, setStatus] = useState<'verifying' | 'success' | 'error'>('verifying');
   const [message, setMessage] = useState('Verifying your authentication link...');
@@ -28,7 +38,8 @@ export default function AuthCallbackScreen() {
   const [saving, setSaving] = useState(false);
   const [passwordError, setPasswordError] = useState('');
   const [passwordUpdated, setPasswordUpdated] = useState(false);
-  const callbackTask = useRef<Promise<void> | null>(null);
+  const [destination, setDestination] = useState<'/' | '/profile'>('/profile');
+  const callbackTask = useRef<{ url: string; task: Promise<void> } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -52,37 +63,23 @@ export default function AuthCallbackScreen() {
 
       try {
         // Reuse the exchange promise when effects rerun: auth codes are single-use.
-        if (!callbackTask.current) callbackTask.current = (async () => {
-          if (params.code) {
-            const { error } = await supabase.auth.exchangeCodeForSession(params.code);
-            if (error) throw error;
-          } else if (params.token_hash && params.type) {
-            if (!['signup', 'recovery', 'email'].includes(params.type)) throw new Error('Unsupported authentication link.');
-            const { error } = await supabase.auth.verifyOtp({
-              token_hash: params.token_hash,
-              type: params.type as 'signup' | 'recovery' | 'email',
-            });
-            if (error) throw error;
-          } else if (params.access_token && params.refresh_token) {
-            const { error } = await supabase.auth.setSession({
-              access_token: params.access_token, refresh_token: params.refresh_token,
-            });
-            if (error) throw error;
-          }
-          const { data, error } = await supabase.auth.getSession();
-          if (error) throw error;
-          if (!data.session) throw new Error('This link is invalid or expired. Request a new email from Sign In.');
-        })();
-        await callbackTask.current;
+        if (callbackTask.current?.url !== callbackUrl) callbackTask.current = { url: callbackUrl, task: consumeAuthCallback(callbackUrl) };
+        await callbackTask.current.task;
 
         await refreshProfile();
+        const { data: auth } = await supabase.auth.getUser();
+        const { data: savedProfile, error: profileError } = await supabase.from('profiles').select('account_type').eq('id', auth.user?.id || '').maybeSingle();
+        if (profileError) throw profileError;
+        const target = savedProfile?.account_type === 'Customer' ? '/' : '/profile';
         if (!cancelled) {
+          setDestination(target);
           setStatus('success');
           setMessage(
-            params.type === 'recovery'
+            isRecovery
               ? 'Choose a new password to finish resetting your account.'
               : 'Your email address has been verified! Welcome to FixNear.'
           );
+          if (!isRecovery) router.replace(target);
         }
       } catch (err: unknown) {
         if (!cancelled) {
@@ -100,7 +97,7 @@ export default function AuthCallbackScreen() {
     return () => {
       cancelled = true;
     };
-  }, [params.code, params.token_hash, params.type, params.error_description, params.access_token, params.refresh_token, refreshProfile]);
+  }, [callbackUrl, isRecovery, params.error_description, refreshProfile]);
 
   return (
     <View style={[styles.screen, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
@@ -118,7 +115,7 @@ export default function AuthCallbackScreen() {
             <CheckCircle size={52} color={FixNearColors.successGreen} strokeWidth={2.2} />
             <Text style={styles.title}>Verification Successful</Text>
             <Text style={styles.subtitle}>{message}</Text>
-            {params.type === 'recovery' && !passwordUpdated ? (
+            {isRecovery && !passwordUpdated ? (
               <>
                 <TextInput style={styles.input} accessibilityLabel="New password"
                   placeholder="New password (at least 8 characters)" secureTextEntry
@@ -154,7 +151,7 @@ export default function AuthCallbackScreen() {
               </>
             ) : null}
             <Pressable
-              onPress={() => router.replace('/profile')}
+              onPress={() => router.replace(destination)}
               style={styles.primaryBtn}
             >
               <Text style={styles.primaryBtnText}>Continue to FixNear</Text>

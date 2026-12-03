@@ -11,7 +11,7 @@ import { areaKey, areaLabel, sanitizeArea } from '@/lib/service-area';
 import type { Place, ServiceArea } from '@/lib/service-area';
 import { detectLocation } from '@/lib/location-detection';
 
-function SearchSelect({ label, options, selected, onSelect, disabled = false }: {
+export function SearchSelect({ label, options, selected, onSelect, disabled = false }: {
   label: string; options: Place[]; selected?: Place | null; onSelect: (place: Place) => void; disabled?: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);

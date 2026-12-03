@@ -28,6 +28,13 @@ export interface ProviderDetail {
   description?: string | null;
   service_area?: string | null;
   approval_status: ApprovalStatus;
+  service_category_id?: string | null;
+  primary_service_area?: import('@/lib/service-area').ServiceArea | null;
+  service_areas?: import('@/lib/service-area').ServiceArea[];
+  home_service?: boolean;
+  shop_service?: boolean;
+  store_location?: import('@/lib/provider-onboarding').StorePoint | null;
+  onboarding_completed_at?: string | null;
   created_at: string;
   updated_at: string;
 }

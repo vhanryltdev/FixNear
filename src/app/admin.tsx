@@ -124,19 +124,14 @@ export default function AdminDashboardScreen() {
   const handleVerifyProvider = async (userId: string, approve: boolean) => {
     if (!isAuthorizedAdmin) return;
     if (isConfigured) {
-      const { error } = await supabase
-        .from('provider_details')
-        .update({ approval_status: approve ? 'approved' : 'rejected' })
-        .eq('user_id', userId);
+      const { error } = await supabase.rpc('review_provider_registration', {
+        p_provider_id: userId, p_approved: approve,
+      });
 
       if (error) {
         Alert.alert('Action Failed', error.message);
         return;
       }
-      await supabase
-        .from('profiles')
-        .update({ is_verified: approve })
-        .eq('id', userId);
     }
     setUsersList((prev) =>
       prev.map((u) => (u.id === userId ? { ...u, is_verified: approve } : u))

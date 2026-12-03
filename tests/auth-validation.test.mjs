@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { registrationMetadata, recoveryPasswordError } from '../src/lib/auth-validation.ts';
+import { registrationMetadata, recoveryPasswordError, registrationCredentialsError, isDuplicateSignup } from '../src/lib/auth-validation.ts';
 
 const customer = { firstName: ' Ana ', lastName: ' Reyes ', accountType: 'Customer' };
 
@@ -47,4 +47,20 @@ test('password recovery rejects short and mismatching passwords', () => {
 test('password recovery compares the exact password including whitespace', () => {
   assert.equal(recoveryPasswordError(' long password ', ' long password '), null);
   assert.ok(recoveryPasswordError(' long password ', 'long password'));
+});
+
+test('both registration roles validate credentials before submitting to Auth', () => {
+  for (const accountType of ['Customer', 'Service Provider']) {
+    assert.equal(registrationMetadata({ ...customer, accountType }).account_type, accountType);
+    assert.equal(registrationCredentialsError('ana@example.com', 'valid-password'), null);
+    assert.ok(registrationCredentialsError('invalid', 'valid-password'));
+    assert.ok(registrationCredentialsError('ana@example.com', 'short'));
+  }
+});
+
+test('duplicate signup obfuscation is distinguished from new confirmation-required users', () => {
+  assert.equal(isDuplicateSignup({ identities: [] }), true);
+  assert.equal(isDuplicateSignup({ identities: [{ provider: 'email' }] }), false);
+  assert.equal(isDuplicateSignup(null), false);
+  assert.equal(isDuplicateSignup({}), false);
 });

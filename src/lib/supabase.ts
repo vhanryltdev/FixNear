@@ -1,13 +1,10 @@
 import 'react-native-url-polyfill/auto';
-import { Platform } from 'react-native';
 import { createClient } from '@supabase/supabase-js';
 import { authStorage } from './auth-storage';
 
 const rawUrl = process.env.EXPO_PUBLIC_SUPABASE_URL || '';
-const rawKey =
-  process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
-  process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ||
-  '';
+const rawKey = [process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
+  process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY].find(isValidSupabaseKey) || '';
 
 /**
  * Validates that a Supabase URL is non-empty, well-formed, and not a template placeholder.
@@ -76,6 +73,8 @@ export const supabase = createClient(clientUrl, clientKey, {
     storage: authStorage,
     autoRefreshToken: true,
     persistSession: true,
-    detectSessionInUrl: Platform.OS === 'web' && typeof window !== 'undefined',
+    flowType: 'pkce',
+    // The callback screen owns code exchange on every platform.
+    detectSessionInUrl: false,
   },
 });

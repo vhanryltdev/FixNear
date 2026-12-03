@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -56,6 +56,10 @@ import { useAuth } from '@/hooks/useAuth';
 import { PreferredLocationSettings } from '@/components/preferred-location-settings';
 import { usePreferredLocation } from '@/contexts/LocationContext';
 import { areaLabel } from '@/lib/service-area';
+import { registrationCredentialsError, phoneNumberError } from '@/lib/auth-validation';
+import { ProviderOnboardingForm } from '@/components/provider-onboarding-form';
+import { emptyProviderOnboarding, providerOnboardingError } from '@/lib/provider-onboarding';
+import type { ProviderOnboarding } from '@/lib/provider-onboarding';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -782,8 +786,11 @@ export default function ProfileScreen() {
   const {
     user: authUser,
     profile,
+    providerDetail,
     profileError,
     completeProfile,
+    completeProviderSetup,
+    signInWithGoogle,
     isConfigured,
     signIn,
     signUp,
@@ -806,7 +813,32 @@ export default function ProfileScreen() {
   // ── Top-level state ──
   const [view, setView] = useState<ProfileView>('landing');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const registrationPending = useRef(false);
+  const [registrationError, setRegistrationError] = useState('');
+  const [loginError, setLoginError] = useState('');
   const [guestUser, setGuestUser] = useState<UserData | null>(null);
+  const [providerSetup, setProviderSetup] = useState<ProviderOnboarding>(emptyProviderOnboarding);
+  const hydratedProvider = useRef<string | null>(null);
+  useEffect(() => {
+    if (!authUser) { hydratedProvider.current = null; return; }
+    if (!providerDetail || hydratedProvider.current === authUser.id) return;
+    hydratedProvider.current = authUser.id;
+    setProviderSetup({ businessName: providerDetail.business_name || '', category: providerDetail.service_category_id || '',
+      description: providerDetail.description || '', homeService: providerDetail.home_service ?? true,
+      shopService: providerDetail.shop_service ?? false, primaryArea: providerDetail.primary_service_area || null,
+      coverage: providerDetail.service_areas || [], store: providerDetail.store_location || null });
+  }, [authUser, providerDetail]);
+  useEffect(() => {
+    if (view === 'profile' && profile?.account_type === 'Customer') router.replace('/');
+  }, [view, profile?.account_type]);
+  const handleGoogle = async () => {
+    if (registrationPending.current) return;
+    registrationPending.current = true; setIsSubmitting(true); setRegistrationError(''); setLoginError('');
+    try {
+      const result = await signInWithGoogle();
+      if (result.error) { setRegistrationError(result.error); setLoginError(result.error); }
+    } finally { registrationPending.current = false; setIsSubmitting(false); }
+  };
 
   // Active user data derived from Supabase profile or guest session
   const activeUser: UserData | null = profile
@@ -909,6 +941,23 @@ export default function ProfileScreen() {
   ]);
   const [newSrvTitle, setNewSrvTitle] = useState('');
   const [newSrvPrice, setNewSrvPrice] = useState('');
+  const [savingService, setSavingService] = useState(false);
+  const servicePending = useRef(false);
+  const [serviceError, setServiceError] = useState('');
+  const [liveServices, setLiveServices] = useState<{ owner: string; items: typeof customServices }>({ owner: '', items: [] });
+  useEffect(() => {
+    let active = true;
+    if (!profile || profile.account_type !== 'Service Provider' || !isConfigured) return;
+    const controller = new AbortController(); const timer = setTimeout(() => controller.abort(), 12000);
+    void supabase.from('services').select('id,title,price').eq('provider_id', profile.id).order('created_at').abortSignal(controller.signal)
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error) { setServiceError(error.message); return; }
+        setLiveServices({ owner: profile.id, items: (data || []).map(item => ({ id: item.id, title: item.title, price: `PHP ${Number(item.price).toFixed(2)}` })) });
+      }).finally(() => clearTimeout(timer));
+    return () => { active = false; controller.abort(); clearTimeout(timer); };
+  }, [profile, isConfigured]);
+  const displayedServices = profile ? liveServices.owner === profile.id ? liveServices.items : [] : customServices;
 
   // Provider incoming requests state
   const [incomingRequests, setIncomingRequests] = useState([
@@ -959,16 +1008,20 @@ export default function ProfileScreen() {
 
   // ── Forgot Password handler ──
   const handleForgotPassword = async () => {
+    if (registrationPending.current) return;
     if (!forgotEmail.trim()) {
       setForgotError('Email is required');
       return;
     }
     setForgotError(undefined);
+    registrationPending.current = true;
     setIsSubmitting(true);
     const { error } = await resetPassword(forgotEmail.trim());
     setIsSubmitting(false);
+    registrationPending.current = false;
 
     if (error) {
+      setForgotError(error);
       Alert.alert('Reset Failed', error);
       return;
     }
@@ -978,17 +1031,22 @@ export default function ProfileScreen() {
 
   // ── Login handler ──
   const handleLogin = async () => {
+    if (registrationPending.current) return;
+    setLoginError('');
     const errors: LoginErrors = {};
     if (!loginForm.email.trim()) errors.email = 'Email is required';
     if (!loginForm.password) errors.password = 'Password is required';
     setLoginErrors(errors);
     if (Object.keys(errors).length > 0) return;
 
+    registrationPending.current = true;
     setIsSubmitting(true);
     const { error } = await signIn(loginForm.email, loginForm.password);
     setIsSubmitting(false);
+    registrationPending.current = false;
 
     if (error) {
+      setLoginError(error);
       Alert.alert('Login Failed', error);
       return;
     }
@@ -999,11 +1057,14 @@ export default function ProfileScreen() {
 
   // ── Register handler ──
   const handleRegister = async () => {
+    if (registrationPending.current) return;
+    setRegistrationError('');
     const errors: RegisterErrors = {};
     if (!registerForm.firstName.trim()) errors.firstName = 'First name is required';
     if (!registerForm.lastName.trim()) errors.lastName = 'Last name is required';
     if (!registerForm.email.trim()) errors.email = 'Email is required';
     if (!registerForm.phone.trim()) errors.phone = 'Phone number is required';
+    else if (phoneNumberError(registerForm.phone)) errors.phone = phoneNumberError(registerForm.phone) || undefined;
     if (!registerForm.password) errors.password = 'Password is required';
     if (!registerForm.confirmPassword) {
       errors.confirmPassword = 'Please confirm your password';
@@ -1013,48 +1074,70 @@ export default function ProfileScreen() {
     setRegisterErrors(errors);
     if (Object.keys(errors).length > 0) return;
 
-    setIsSubmitting(true);
-    const { error, needsConfirmation } = await signUp({
-      firstName: registerForm.firstName,
-      lastName: registerForm.lastName,
-      email: registerForm.email,
-      phone: registerForm.phone,
-      password: registerForm.password,
-      accountType: registerForm.accountType,
-      businessName: registerForm.businessName,
-      serviceArea: registerForm.serviceArea,
-      description: registerForm.description,
-    });
-    setIsSubmitting(false);
-
-    if (error) {
-      Alert.alert('Registration Failed', error);
-      return;
+    const credentialsError = registrationCredentialsError(registerForm.email, registerForm.password);
+    if (credentialsError) { setRegistrationError(credentialsError); return; }
+    if (registerForm.accountType === 'Service Provider') {
+      const businessError = providerOnboardingError(providerSetup);
+      if (businessError) { setRegistrationError(businessError); return; }
     }
 
-    const submittedEmail = registerForm.email.trim();
-    resetForms();
+    registrationPending.current = true;
+    setIsSubmitting(true);
+    try {
+      const { error, needsConfirmation } = await signUp({
+        firstName: registerForm.firstName,
+        lastName: registerForm.lastName,
+        email: registerForm.email,
+        phone: registerForm.phone,
+        password: registerForm.password,
+        accountType: registerForm.accountType,
+        businessName: registerForm.businessName,
+        serviceArea: registerForm.serviceArea,
+        description: registerForm.description,
+        ...(registerForm.accountType === 'Service Provider' ? { providerSetup } : {}),
+      });
 
-    if (needsConfirmation) {
-      setPendingVerifyEmail(submittedEmail);
-      setResendCooldown(60);
-      setView('verify-email');
-    } else {
-      setView('profile');
+      if (error) {
+        setRegistrationError(error);
+        Alert.alert('Registration Failed', error);
+        return;
+      }
+
+      const submittedEmail = registerForm.email.trim();
+      resetForms();
+
+      if (needsConfirmation) {
+        setPendingVerifyEmail(submittedEmail);
+        setResendCooldown(60);
+        setView('verify-email');
+      } else {
+        setView('profile');
+      }
+    } catch (err) {
+      setRegistrationError(err instanceof Error ? err.message : 'Registration failed. Please retry.');
+    } finally {
+      registrationPending.current = false;
+      setIsSubmitting(false);
     }
   };
 
   // ── Logout handler ──
   const handleLogout = () => {
+    const logout = async () => {
+      try { await signOut(); setGuestUser(null); setView('landing'); }
+      catch (err) { setRegistrationError(err instanceof Error ? err.message : 'Could not log out. Please retry.'); }
+    };
+    if (Platform.OS === 'web') {
+      if (window.confirm('Log out of FixNear?')) void logout();
+      return;
+    }
     Alert.alert('Log Out', 'Are you sure you want to log out?', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Log Out',
         style: 'destructive',
         onPress: async () => {
-          await signOut();
-          setGuestUser(null);
-          setView('landing');
+          await logout();
         },
       },
     ]);
@@ -1085,11 +1168,12 @@ export default function ProfileScreen() {
             You are signed in as {authUser.email}. Add your details to finish setting up your account.
           </Text>
           {profileError ? <Text style={styles.errorText}>{profileError}</Text> : null}
+          {registrationError ? <Text accessibilityRole="alert" style={styles.errorText}>{registrationError}</Text> : null}
           <FormInput icon={User} placeholder="First name" value={registerForm.firstName}
             onChangeText={(firstName) => setRegisterForm((form) => ({ ...form, firstName }))} />
           <FormInput icon={User} placeholder="Last name" value={registerForm.lastName}
             onChangeText={(lastName) => setRegisterForm((form) => ({ ...form, lastName }))} />
-          <FormInput icon={Phone} placeholder="Phone (optional)" value={registerForm.phone} keyboardType="phone-pad"
+          <FormInput icon={Phone} placeholder="Phone (required for professionals)" value={registerForm.phone} keyboardType="phone-pad"
             onChangeText={(phone) => setRegisterForm((form) => ({ ...form, phone }))} />
           {(['Customer', 'Service Provider'] as const).map((accountType) => (
             <Pressable key={accountType} accessibilityRole="radio"
@@ -1104,7 +1188,8 @@ export default function ProfileScreen() {
             setIsSubmitting(true);
             const result = await completeProfile(registerForm);
             setIsSubmitting(false);
-            if (result.error) Alert.alert('Profile setup failed', result.error);
+            if (result.error) { setRegistrationError(result.error); Alert.alert('Profile setup failed', result.error); }
+            else if (registerForm.accountType === 'Customer') router.replace('/');
           }}>
             {isSubmitting ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.primaryBtnText}>Save profile</Text>}
           </Pressable>
@@ -1117,6 +1202,24 @@ export default function ProfileScreen() {
         </ScrollView>
       </KeyboardAvoidingView>
     );
+  }
+
+  if (profile?.account_type === 'Service Provider' && providerDetail && !providerDetail.onboarding_completed_at) {
+    return <KeyboardAvoidingView style={[styles.screen, { paddingTop: insets.top }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[styles.formContainer, { paddingBottom: insets.bottom + 30 }]}>
+        <Text style={styles.formTitle}>Complete professional setup</Text>
+        <Text style={styles.formSubtitle}>Confirm your business information before offering services.</Text>
+        {profileError || registrationError ? <Text accessibilityRole="alert" style={styles.errorText}>{profileError || registrationError}</Text> : null}
+        <ProviderOnboardingForm value={providerSetup} onChange={setProviderSetup} disabled={isSubmitting} />
+        <Pressable style={styles.primaryBtn} disabled={isSubmitting} onPress={async () => {
+          if (registrationPending.current) return;
+          registrationPending.current = true; setIsSubmitting(true); setRegistrationError('');
+          try { const result = await completeProviderSetup(providerSetup); if (result.error) setRegistrationError(result.error); }
+          finally { registrationPending.current = false; setIsSubmitting(false); }
+        }}>{isSubmitting ? <ActivityIndicator color="white" /> : <Text style={styles.primaryBtnText}>Save business setup</Text>}</Pressable>
+        <Pressable style={styles.backBtn} onPress={() => router.push('/')}><Text style={styles.switchLink}>Browse FixNear</Text></Pressable>
+      </ScrollView>
+    </KeyboardAvoidingView>;
   }
 
   if (currentView === 'landing') {
@@ -1155,7 +1258,12 @@ export default function ProfileScreen() {
             showsVerticalScrollIndicator={false}
           >
             <Text style={styles.formTitle}>Welcome Back</Text>
+            {loginError ? <Text accessibilityRole="alert" style={styles.errorText}>{loginError}</Text> : null}
             <Text style={styles.formSubtitle}>Sign in to your FixNear account</Text>
+            <Pressable accessibilityRole="button" style={styles.primaryBtn} disabled={isSubmitting} onPress={() => void handleGoogle()}>
+              {isSubmitting ? <ActivityIndicator color="white" /> : <Text style={styles.primaryBtnText}>Continue with Google</Text>}
+            </Pressable>
+            <Text style={styles.formSubtitle}>or use your email and password</Text>
 
             <FormInput
               icon={Mail}
@@ -1176,7 +1284,7 @@ export default function ProfileScreen() {
               secureTextEntry={!showLoginPassword}
               autoCapitalize="none"
               rightElement={
-                <Pressable onPress={() => setShowLoginPassword((v) => !v)} hitSlop={8}>
+                <Pressable accessibilityRole="button" accessibilityLabel={showLoginPassword ? 'Hide login password' : 'Show login password'} onPress={() => setShowLoginPassword((v) => !v)} hitSlop={8}>
                   {showLoginPassword ? (
                     <EyeOff size={18} color={FixNearColors.secondaryText} strokeWidth={2} />
                   ) : (
@@ -1247,6 +1355,11 @@ export default function ProfileScreen() {
             showsVerticalScrollIndicator={false}
           >
             <Text style={styles.formTitle}>Create Account</Text>
+            {registrationError ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.errorText}>{registrationError}</Text> : null}
+            <Pressable accessibilityRole="button" style={styles.primaryBtn} disabled={isSubmitting} onPress={() => void handleGoogle()}>
+              {isSubmitting ? <ActivityIndicator color="white" /> : <Text style={styles.primaryBtnText}>Continue with Google</Text>}
+            </Pressable>
+            <Text style={styles.formSubtitle}>With Google, choose your account type and complete your information after sign-in.</Text>
 
             <FormInput
               icon={User}
@@ -1295,7 +1408,7 @@ export default function ProfileScreen() {
               secureTextEntry={!showRegPassword}
               autoCapitalize="none"
               rightElement={
-                <Pressable onPress={() => setShowRegPassword((v) => !v)} hitSlop={8}>
+                <Pressable accessibilityRole="button" accessibilityLabel={showRegPassword ? 'Hide password' : 'Show password'} onPress={() => setShowRegPassword((v) => !v)} hitSlop={8}>
                   {showRegPassword ? (
                     <EyeOff size={18} color={FixNearColors.secondaryText} strokeWidth={2} />
                   ) : (
@@ -1314,7 +1427,7 @@ export default function ProfileScreen() {
               secureTextEntry={!showRegConfirm}
               autoCapitalize="none"
               rightElement={
-                <Pressable onPress={() => setShowRegConfirm((v) => !v)} hitSlop={8}>
+                <Pressable accessibilityRole="button" accessibilityLabel={showRegConfirm ? 'Hide confirmation password' : 'Show confirmation password'} onPress={() => setShowRegConfirm((v) => !v)} hitSlop={8}>
                   {showRegConfirm ? (
                     <EyeOff size={18} color={FixNearColors.secondaryText} strokeWidth={2} />
                   ) : (
@@ -1352,30 +1465,7 @@ export default function ProfileScreen() {
 
             {/* Provider-specific details */}
             {registerForm.accountType === 'Service Provider' && (
-              <View style={{ marginTop: 8, gap: 4 }}>
-                <Text style={styles.selectorLabel}>Business Details</Text>
-                <FormInput
-                  icon={Building}
-                  placeholder="Business / Trade Name (Optional)"
-                  value={registerForm.businessName || ''}
-                  onChangeText={(t) => setRegisterForm((f) => ({ ...f, businessName: t }))}
-                  autoCapitalize="words"
-                />
-                <FormInput
-                  icon={MapPin}
-                  placeholder="Service Area (e.g. Downtown, Makati, BGC)"
-                  value={registerForm.serviceArea || ''}
-                  onChangeText={(t) => setRegisterForm((f) => ({ ...f, serviceArea: t }))}
-                  autoCapitalize="words"
-                />
-                <FormInput
-                  icon={Wrench}
-                  placeholder="Service description or specialty"
-                  value={registerForm.description || ''}
-                  onChangeText={(t) => setRegisterForm((f) => ({ ...f, description: t }))}
-                  autoCapitalize="sentences"
-                />
-              </View>
+              <ProviderOnboardingForm value={providerSetup} onChange={setProviderSetup} disabled={isSubmitting} />
             )}
 
             <Pressable
@@ -1408,14 +1498,18 @@ export default function ProfileScreen() {
   // ═══════════════════════════════════════════════════════════════════════════
   if (currentView === 'verify-email') {
     const handleResend = async () => {
-      if (resendCooldown > 0 || !pendingVerifyEmail) return;
+      if (resendCooldown > 0 || !pendingVerifyEmail || registrationPending.current) return;
+      registrationPending.current = true; setRegistrationError('');
       setIsSubmitting(true);
       const { error } = await resendVerificationEmail(pendingVerifyEmail);
       setIsSubmitting(false);
+      registrationPending.current = false;
       if (error) {
+        setRegistrationError(error);
         Alert.alert('Resend Failed', error);
       } else {
         setResendCooldown(60);
+        setRegistrationError('A new confirmation link has been sent. Check your inbox and spam folder.');
         Alert.alert('Email Sent', 'A new verification link has been sent to your inbox.');
       }
     };
@@ -1429,6 +1523,7 @@ export default function ProfileScreen() {
         setView('profile');
       } else {
         setIsSubmitting(false);
+        setRegistrationError('Open the confirmation link in your email, then sign in. Checking here cannot confirm an email address.');
         Alert.alert(
           'Not Verified Yet',
           'Please click the verification link sent to your email, then tap Sign In.'
@@ -1453,6 +1548,7 @@ export default function ProfileScreen() {
           <View style={styles.successBox}>
             <Mail size={40} color={FixNearColors.primary} />
             <Text style={styles.successTitle}>Verify Your Email</Text>
+            {registrationError ? <Text accessibilityLiveRegion="polite" style={styles.formSubtitle}>{registrationError}</Text> : null}
             <Text style={styles.successDesc}>
               We sent a verification link to {pendingVerifyEmail || 'your email'}. Open the link
               in your inbox to activate your FixNear account.
@@ -1589,9 +1685,30 @@ export default function ProfileScreen() {
     Alert.alert('Declined', 'Booking request was declined.');
   };
 
-  const handleAddCustomService = () => {
+  const handleAddCustomService = async () => {
+    if (servicePending.current) return;
+    setServiceError('');
     if (!newSrvTitle.trim() || !newSrvPrice.trim()) {
+      setServiceError('Enter a service name and price.');
       Alert.alert('Required', 'Please enter service title and price');
+      return;
+    }
+    if (profile?.account_type === 'Service Provider' && isConfigured) {
+      if (!/^\d+(\.\d{1,2})?$/.test(newSrvPrice.trim()) || Number(newSrvPrice) > 99999999.99) {
+        setServiceError('Enter a price in PHP, for example 550 or 550.50.'); return;
+      }
+      if (!providerDetail?.service_category_id) { setServiceError('Complete your business category first.'); return; }
+      servicePending.current = true; setSavingService(true);
+      try {
+        const { data, error } = await supabase.from('services').insert({ provider_id: profile.id,
+          title: newSrvTitle.trim(), price: Number(newSrvPrice), category_id: providerDetail.service_category_id,
+          availability_status: 'available' }).select('id,title,price').single();
+        if (error) throw error;
+        setLiveServices(current => ({ owner: profile.id, items: [...(current.owner === profile.id ? current.items : []),
+          { id: data.id, title: data.title, price: `PHP ${Number(data.price).toFixed(2)}` }] }));
+        setNewSrvTitle(''); setNewSrvPrice(''); setShowAddServiceModal(false);
+      } catch (err) { setServiceError(err instanceof Error ? err.message : 'Could not publish this service. Check your connection and try again.'); }
+      finally { servicePending.current = false; setSavingService(false); }
       return;
     }
     setCustomServices((prev) => [
@@ -1644,7 +1761,7 @@ export default function ProfileScreen() {
     Alert.alert('Profile Saved', 'Your contact information was updated successfully.');
   };
 
-  const isProviderMode = activeAccountType === 'Service Provider';
+  const isProviderMode = (profile?.account_type ?? activeAccountType) === 'Service Provider';
 
   const menuItems = [
     {
@@ -1741,7 +1858,7 @@ export default function ProfileScreen() {
                   { color: isProviderMode ? FixNearColors.primary : FixNearColors.darkNavy },
                 ]}
               >
-                Role: {activeAccountType} (Tap to Switch)
+                Role: {profile?.account_type ?? activeAccountType}{profile ? '' : ' (Tap to Switch)'}
               </Text>
             </Pressable>
 
@@ -1919,7 +2036,7 @@ export default function ProfileScreen() {
               </View>
 
               <View style={styles.servicesManageList}>
-                {customServices.map((srv) => (
+                {displayedServices.map((srv) => (
                   <View key={srv.id} style={styles.serviceManageRow}>
                     <Text style={styles.srvManageTitle}>{srv.title}</Text>
                     <Text style={styles.srvManagePrice}>{srv.price}</Text>
@@ -1933,6 +2050,10 @@ export default function ProfileScreen() {
         {/* ─────────────────────────────────────────────────────────────
             CUSTOMER MENU
             ───────────────────────────────────────────────────────────── */}
+        {profileError ? <View style={{ gap: 8 }}>
+          <Text accessibilityRole="alert" style={styles.errorText}>{profileError}</Text>
+          <Pressable style={styles.primaryBtn} onPress={() => void refreshProfile()}><Text style={styles.primaryBtnText}>Retry profile setup</Text></Pressable>
+        </View> : null}
         <PreferredLocationSettings />
         <View style={styles.menuCard}>
           {menuItems.map((item, idx) => {
@@ -2183,12 +2304,13 @@ export default function ProfileScreen() {
                 style={styles.textInputFull}
                 value={newSrvPrice}
                 onChangeText={setNewSrvPrice}
-                placeholder="e.g. $55 or $60/hr"
+                placeholder={profile ? 'Price in PHP, e.g. 550.00' : 'e.g. $55 or $60/hr'}
               />
             </View>
 
-            <Pressable onPress={handleAddCustomService} style={styles.saveProfileBtn}>
-              <Text style={styles.saveProfileText}>Publish Service</Text>
+            {serviceError ? <Text accessibilityRole="alert" style={styles.errorText}>{serviceError}</Text> : null}
+            <Pressable onPress={() => void handleAddCustomService()} disabled={savingService} style={styles.saveProfileBtn}>
+              {savingService ? <ActivityIndicator color="white" /> : <Text style={styles.saveProfileText}>Publish Service</Text>}
             </Pressable>
           </View>
         </View>

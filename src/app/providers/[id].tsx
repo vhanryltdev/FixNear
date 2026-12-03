@@ -42,6 +42,7 @@ import { UserAvatar } from '@/components/ui/UserAvatar';
 import { useAuth } from '@/hooks/useAuth';
 import { supabase } from '@/lib/supabase';
 import { SERVICE_PHOTOS } from '@/constants/service-images';
+import { PublicProviderProfile } from '@/components/public-provider-profile';
 
 // Provider detailed services list
 interface ProviderServiceItem {
@@ -53,6 +54,12 @@ interface ProviderServiceItem {
 }
 
 export default function ProviderProfileScreen() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id || '')
+    ? <PublicProviderProfile id={id} /> : <LegacyProviderProfileScreen />;
+}
+
+function LegacyProviderProfileScreen() {
   const insets = useSafeAreaInsets();
   const { id } = useLocalSearchParams<{ id: string }>();
   const { user, isConfigured } = useAuth();

@@ -1,9 +1,14 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState, ReactNode } from 'react';
 import { Session, User } from '@supabase/supabase-js';
-import * as Linking from 'expo-linking';
+import { Platform } from 'react-native';
+import * as WebBrowser from 'expo-web-browser';
 import { supabase, isSupabaseConfigured } from '@/lib/supabase';
 import { Profile, ProviderDetail, AccountType } from '@/types/database';
-import { registrationMetadata } from '@/lib/auth-validation';
+import { registrationMetadata, registrationCredentialsError, isDuplicateSignup, phoneNumberError } from '@/lib/auth-validation';
+import { authRedirectUrl } from '@/lib/auth-redirect';
+import { consumeAuthCallback } from '@/lib/auth-callback';
+import { providerOnboardingPayload } from '@/lib/provider-onboarding';
+import type { ProviderOnboarding } from '@/lib/provider-onboarding';
 
 export interface SignUpParams {
   firstName: string;
@@ -16,6 +21,7 @@ export interface SignUpParams {
   serviceCategory?: string;
   serviceArea?: string;
   description?: string;
+  providerSetup?: ProviderOnboarding;
 }
 
 export interface UpdateProfileParams {
@@ -31,9 +37,13 @@ interface AuthContextType {
   profile: Profile | null;
   providerDetail: ProviderDetail | null;
   isLoading: boolean;
+  startupError: string | null;
   isConfigured: boolean;
   profileError: string | null;
-  completeProfile: (params: Pick<SignUpParams, 'firstName' | 'lastName' | 'phone' | 'accountType'>) => Promise<{ error: string | null }>;
+  retryInitialization: () => void;
+  completeProfile: (params: Pick<SignUpParams, 'firstName' | 'lastName' | 'phone' | 'accountType' | 'providerSetup'>) => Promise<{ error: string | null }>;
+  completeProviderSetup: (params: ProviderOnboarding) => Promise<{ error: string | null }>;
+  signInWithGoogle: () => Promise<{ error: string | null }>;
   signIn: (email: string, password: string) => Promise<{ error: string | null }>;
   signUp: (params: SignUpParams) => Promise<{ error: string | null; needsConfirmation?: boolean }>;
   resendVerificationEmail: (email: string) => Promise<{ error: string | null }>;
@@ -51,6 +61,7 @@ function formatAuthError(error: unknown): string {
   const msg = error instanceof Error ? error.message
     : typeof error === 'object' && 'message' in error && typeof error.message === 'string'
       ? error.message : String(error);
+  const normalizedMessage = msg.toLowerCase();
 
   if (msg.includes('Invalid login credentials')) {
     return 'Invalid email or password. Please check your credentials and try again.';
@@ -62,10 +73,14 @@ function formatAuthError(error: unknown): string {
     return 'An account with this email address already exists. Please log in instead.';
   }
   if (msg.includes('Password should be at least')) {
-    return 'Password is too weak. Please use at least 6 characters.';
+    return msg;
   }
-  if (msg.includes('network') || msg.includes('fetch')) {
+  if (normalizedMessage.includes('network') || normalizedMessage.includes('fetch')
+    || normalizedMessage.includes('timeout') || normalizedMessage.includes('abort')) {
     return 'Network connection issue. Please check your internet connection.';
+  }
+  if (msg.includes('Database error saving new user')) {
+    return 'Registration could not save your profile because a database trigger failed. Please contact support with this error: Database error saving new user.';
   }
   return msg;
 }
@@ -76,11 +91,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [providerDetail, setProviderDetail] = useState<ProviderDetail | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [startupError, setStartupError] = useState<string | null>(null);
   const [profileError, setProfileError] = useState<string | null>(null);
   const activeUserId = useRef<string | null>(null);
   const profileRequest = useRef(0);
+  const initializeAuthRef = useRef<(() => Promise<void>) | null>(null);
+  const signupPending = useRef(false);
+  const googlePending = useRef(false);
 
-  const fetchProfileAndDetails = useCallback(async (userId: string) => {
+  const fetchProfileAndDetails = useCallback(async (userId: string, options?: { propagateError?: boolean }) => {
     const request = ++profileRequest.current;
     const isCurrent = () => activeUserId.current === userId && profileRequest.current === request;
     const controller = new AbortController();
@@ -89,15 +108,34 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!isSupabaseConfigured) return;
 
       // 1. Fetch user profile
-      const { data: profileData, error: profileErr } = await supabase
+      const profileResult = await supabase
         .from('profiles')
         .select('*')
         .eq('id', userId)
         .abortSignal(controller.signal)
         .maybeSingle();
+      let profileData = profileResult.data;
 
       if (!isCurrent()) return;
-      if (profileErr) throw profileErr;
+      if (profileResult.error) throw profileResult.error;
+      if (!profileData) {
+        // Recover only the signed-in account, using the existing validated RPC.
+        const { data: auth, error: authError } = await supabase.auth.getUser();
+        if (authError) throw authError;
+        const metadata = auth.user?.user_metadata;
+        if (auth.user?.id === userId && auth.user.email_confirmed_at && metadata?.first_name && metadata?.last_name
+          && ['Customer', 'Service Provider'].includes(metadata.account_type)) {
+          const { error: recoveryError } = await supabase.rpc('complete_my_profile', {
+            p_first_name: metadata.first_name, p_last_name: metadata.last_name,
+            p_phone: metadata.phone || null, p_account_type: metadata.account_type,
+          }).abortSignal(controller.signal);
+          if (recoveryError) throw recoveryError;
+          const recovered = await supabase.from('profiles').select('*').eq('id', userId).abortSignal(controller.signal).maybeSingle();
+          if (recovered.error) throw recovered.error;
+          profileData = recovered.data;
+        }
+      }
+      if (!isCurrent()) return;
       setProfileError(null);
       setProviderDetail(null);
       if (profileData) {
@@ -105,14 +143,44 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
         // 2. If provider, fetch provider details
         if (profileData.account_type === 'Service Provider') {
-          const { data: provData } = await supabase
+          const providerResult = await supabase
             .from('provider_details')
             .select('*')
             .eq('user_id', userId)
             .abortSignal(controller.signal)
-            .single();
+            .maybeSingle();
+          let provData = providerResult.data;
+          if (providerResult.error) throw providerResult.error;
+          if (!provData) {
+            const { data: auth, error: authError } = await supabase.auth.getUser();
+            if (authError) throw authError;
+            if (!isCurrent() || auth.user?.id !== userId) return;
+            const metadata = auth.user?.user_metadata;
+            const { error: createError } = await supabase.from('provider_details').upsert({
+              user_id: userId, approval_status: 'pending',
+              business_name: typeof metadata?.business_name === 'string' ? metadata.business_name.trim() || null : null,
+              service_area: typeof metadata?.service_area === 'string' ? metadata.service_area.trim() || null : null,
+              description: typeof metadata?.description === 'string' ? metadata.description.trim() || null : null,
+            }, { onConflict: 'user_id', ignoreDuplicates: true }).abortSignal(controller.signal);
+            if (createError) throw createError;
+            const recovered = await supabase.from('provider_details').select('*').eq('user_id', userId).abortSignal(controller.signal).maybeSingle();
+            if (recovered.error) throw recovered.error;
+            provData = recovered.data;
+          }
 
           if (provData && isCurrent()) {
+            if (!provData.onboarding_completed_at) {
+              const { data: auth } = await supabase.auth.getUser();
+              const pendingSetup = auth.user?.user_metadata?.provider_onboarding;
+              if (isCurrent() && auth.user?.id === userId && pendingSetup?.version === 1) {
+                const { error: setupError } = await supabase.rpc('complete_provider_onboarding', { p_data: pendingSetup }).abortSignal(controller.signal);
+                if (setupError) throw setupError;
+                const recovered = await supabase.from('provider_details').select('*').eq('user_id', userId).abortSignal(controller.signal).maybeSingle();
+                if (recovered.error) throw recovered.error;
+                provData = recovered.data;
+              }
+            }
+            if (!isCurrent()) return;
             setProviderDetail(provData as ProviderDetail);
           }
         }
@@ -122,6 +190,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch (err) {
       if (isCurrent()) setProfileError(formatAuthError(err));
       console.warn('[FixNear Auth] Error fetching profile:', err);
+      if (options?.propagateError) throw err;
     } finally {
       clearTimeout(timeout);
     }
@@ -129,41 +198,66 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let isMounted = true;
-    // A stalled session refresh must not leave the whole marketplace behind a spinner.
-    const startupTimeout = setTimeout(() => {
-      if (isMounted) setIsLoading(false);
-    }, 15000);
+    let initializationRun = 0;
+    let isInitializing = false;
+
+    const withTimeout = <T,>(promise: Promise<T>, timeoutMs: number): Promise<T> => new Promise((resolve, reject) => {
+      const timeoutId = setTimeout(() => reject(new Error('Startup initialization timed out.')), timeoutMs);
+      promise.then(
+        value => { clearTimeout(timeoutId); resolve(value); },
+        error => { clearTimeout(timeoutId); reject(error); },
+      );
+    });
 
     const initializeAuth = async () => {
+      const currentRun = ++initializationRun;
+      isInitializing = true;
+      setIsLoading(true);
+      setStartupError(null);
       try {
         if (!isSupabaseConfigured) {
-          setIsLoading(false);
           return;
         }
 
-        const { data, error } = await supabase.auth.getSession();
-        if (error) {
-          console.warn('[FixNear Auth] getSession error:', error.message);
-        } else if (data.session && isMounted) {
+        const { data, error } = await withTimeout(supabase.auth.getSession(), 10000);
+        if (error) throw error;
+        if (!isMounted || currentRun !== initializationRun) return;
+
+        if (data.session) {
           setSession(data.session);
           setUser(data.session.user);
           activeUserId.current = data.session.user.id;
-          await fetchProfileAndDetails(data.session.user.id);
+          await withTimeout(
+            fetchProfileAndDetails(data.session.user.id, { propagateError: true }),
+            10000,
+          );
+        } else {
+          activeUserId.current = null;
+          setSession(null);
+          setUser(null);
+          setProfile(null);
+          setProviderDetail(null);
         }
       } catch (err) {
-        console.warn('[FixNear Auth] initialization error:', err);
+        if (isMounted && currentRun === initializationRun) {
+          setStartupError(formatAuthError(err));
+          console.warn('[FixNear Auth] initialization error:', err);
+        }
       } finally {
-        clearTimeout(startupTimeout);
-        if (isMounted) setIsLoading(false);
+        if (isMounted && currentRun === initializationRun) {
+          isInitializing = false;
+          setIsLoading(false);
+        }
       }
     };
 
-    initializeAuth();
+    initializeAuthRef.current = initializeAuth;
+    void initializeAuth();
 
     // Listen to real-time auth state changes
     const { data: authListener } = supabase.auth.onAuthStateChange(
       (_event, newSession) => {
-        if (!isMounted) return;
+        if (!isMounted || isInitializing) return;
 
         setSession(newSession);
         setUser(newSession?.user ?? null);
@@ -191,11 +285,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     return () => {
       isMounted = false;
-      clearTimeout(startupTimeout);
+      initializationRun += 1;
+      initializeAuthRef.current = null;
       activeUserId.current = null;
       authListener?.subscription?.unsubscribe();
     };
   }, [fetchProfileAndDetails]);
+
+  const retryInitialization = useCallback(() => {
+    void initializeAuthRef.current?.();
+  }, []);
 
   const refreshProfile = useCallback(async () => {
     if (activeUserId.current) {
@@ -219,6 +318,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       if (data.user) {
+        activeUserId.current = data.user.id;
+        setUser(data.user);
+        setSession(data.session);
         await fetchProfileAndDetails(data.user.id);
       }
 
@@ -234,10 +336,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!isSupabaseConfigured) {
       return { error: 'Registration is unavailable until Supabase is configured.' };
     }
+    if (signupPending.current) return { error: 'Registration is already in progress. Please wait.' };
+    const credentialsError = registrationCredentialsError(params.email, params.password);
+    if (credentialsError) return { error: credentialsError };
+    if (params.phone?.trim()) {
+      const phoneError = phoneNumberError(params.phone);
+      if (phoneError) return { error: phoneError };
+    }
+    signupPending.current = true;
     try {
       const metadata = registrationMetadata(params);
       // 1. Create auth user in Supabase with deep-link redirect
-      const redirectTo = Linking.createURL('auth/callback');
+      const redirectTo = authRedirectUrl();
       const { data: authData, error: authError } = await supabase.auth.signUp({
         email: params.email.trim(),
         password: params.password,
@@ -250,11 +360,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (authError) {
         return { error: formatAuthError(authError) };
       }
+      if (isDuplicateSignup(authData.user)) {
+        return { error: 'An account with this email already exists. Sign in or reset your password.' };
+      }
 
       // The database trigger owns profile creation, including confirmation-required signups.
       if (authData.user) {
         const needsConfirmation = !authData.session;
         if (authData.session) {
+          activeUserId.current = authData.user.id;
+          setSession(authData.session);
+          setUser(authData.user);
           await fetchProfileAndDetails(authData.user.id);
         }
 
@@ -264,6 +380,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return { error: 'Failed to create user account.' };
     } catch (err: unknown) {
       return { error: formatAuthError(err) };
+    } finally {
+      signupPending.current = false;
     }
   };
 
@@ -272,7 +390,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return { error: 'Email verification is unavailable until Supabase is configured.' };
     }
     try {
-      const redirectTo = Linking.createURL('auth/callback');
+      const redirectTo = authRedirectUrl();
       const { error } = await supabase.auth.resend({
         type: 'signup',
         email: email.trim(),
@@ -292,7 +410,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return { error: 'Password reset is unavailable until Supabase is configured.' };
     }
     try {
-      const redirectTo = Linking.createURL('auth/callback', { queryParams: { type: 'recovery' } });
+      const redirectTo = authRedirectUrl('recovery');
       const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
         redirectTo,
       });
@@ -303,6 +421,43 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch (err: unknown) {
       return { error: formatAuthError(err) };
     }
+  };
+
+  const signInWithGoogle: AuthContextType['signInWithGoogle'] = async () => {
+    if (!isSupabaseConfigured) return { error: 'Google sign-in is unavailable until Supabase is configured.' };
+    if (googlePending.current) return { error: 'Google sign-in is already in progress.' };
+    googlePending.current = true;
+    try {
+      const redirectTo = authRedirectUrl();
+      const { data, error } = await supabase.auth.signInWithOAuth({ provider: 'google', options: {
+        redirectTo, skipBrowserRedirect: Platform.OS !== 'web',
+      } });
+      if (error) throw error;
+      if (Platform.OS !== 'web') {
+        if (!data.url) throw new Error('Google sign-in did not return an authorization URL.');
+        const result = await WebBrowser.openAuthSessionAsync(data.url, redirectTo);
+        if (result.type !== 'success') return { error: 'Google sign-in was cancelled. You can try again.' };
+        await consumeAuthCallback(result.url);
+        const { data: auth, error: authError } = await supabase.auth.getUser();
+        if (authError) throw authError;
+        if (auth.user) { activeUserId.current = auth.user.id; await fetchProfileAndDetails(auth.user.id); }
+      }
+      return { error: null };
+    } catch (error) { return { error: formatAuthError(error) }; }
+    finally { googlePending.current = false; }
+  };
+
+  const completeProviderSetup: AuthContextType['completeProviderSetup'] = async (params) => {
+    if (!user || !isSupabaseConfigured) return { error: 'Please sign in first.' };
+    try {
+      const { error } = await supabase.rpc('complete_provider_onboarding', { p_data: providerOnboardingPayload(params) });
+      if (error) throw error;
+      const saved = await supabase.from('provider_details').select('onboarding_completed_at').eq('user_id', user.id).maybeSingle();
+      if (saved.error) throw saved.error;
+      if (!saved.data?.onboarding_completed_at) throw new Error('Business setup was not saved. Please retry.');
+      await refreshProfile();
+      return { error: null };
+    } catch (error) { return { error: formatAuthError(error) }; }
   };
 
   const updateProfile = async (updates: UpdateProfileParams): Promise<{ error: string | null }> => {
@@ -338,25 +493,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const signOut = async () => {
-    try {
       if (isSupabaseConfigured) {
-        await supabase.auth.signOut();
+        const { error } = await supabase.auth.signOut();
+        if (error) throw new Error(formatAuthError(error));
       }
-    } catch (err) {
-      console.warn('[FixNear Auth] signOut error:', err);
-    } finally {
       activeUserId.current = null;
       profileRequest.current += 1;
       setSession(null);
       setUser(null);
       setProfile(null);
       setProviderDetail(null);
-    }
   };
 
   const completeProfile: AuthContextType['completeProfile'] = async (params) => {
     if (!user || !isSupabaseConfigured) return { error: 'Please sign in first.' };
     try {
+      if (params.accountType === 'Service Provider' && !params.phone?.trim()) return { error: 'Enter a phone number for your professional account.' };
+      if (params.phone?.trim()) {
+        const phoneError = phoneNumberError(params.phone);
+        if (phoneError) return { error: phoneError };
+      }
       const metadata = registrationMetadata(params);
       const { error } = await supabase.rpc('complete_my_profile', {
         p_first_name: metadata.first_name,
@@ -365,6 +521,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         p_account_type: metadata.account_type,
       });
       if (error) return { error: error.message };
+      const saved = await supabase.from('profiles').select('id').eq('id', user.id).maybeSingle();
+      if (saved.error) throw saved.error;
+      if (!saved.data) return { error: 'Your profile was not created. Please retry profile completion.' };
+      if (params.accountType === 'Service Provider' && params.providerSetup) {
+        const setup = await completeProviderSetup(params.providerSetup);
+        if (setup.error) return setup;
+      }
       await refreshProfile();
       return { error: null };
     } catch (err: unknown) {
@@ -380,9 +543,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         profile,
         providerDetail,
         isLoading,
+        startupError,
         isConfigured: isSupabaseConfigured,
         profileError,
+        retryInitialization,
         completeProfile,
+        completeProviderSetup,
+        signInWithGoogle,
         signIn,
         signUp,
         resendVerificationEmail,
